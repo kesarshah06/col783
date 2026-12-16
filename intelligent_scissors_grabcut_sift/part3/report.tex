@@ -1,0 +1,253 @@
+
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[margin=0.8in]{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{caption}
+\usepackage{subcaption}
+
+\title{\textbf{Digital Image Analysis}\\
+Part 3: Scale-Space Keypoint Detection and SIFT-like Feature Extraction}
+
+\author{Kesar Shah}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\part{Scale-Space Keypoint Detection and SIFT-like Feature Extraction}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+This part implements scale-space keypoint detection in the manner of SIFT, without extracting a feature descriptor. The four required tasks are:
+
+\begin{enumerate}
+    \item \textbf{(a) Scale-space LoG extrema:} Build a scale-normalized Laplacian-of-Gaussian pyramid, find local maxima in both position and scale, draw them as circles, then add subpixel localization.
+    \item \textbf{(b) Harris--Stephens corners:} Compute the structure tensor and visualize determinant, trace, cornerness, and the detected corners on the original image.
+    \item \textbf{(c) SIFT filtering:} From the extrema in (a), keep high-contrast points (several thresholds), keep high-cornerness points (several thresholds), then combine both criteria.
+    \item \textbf{(d) Repeatability:} Transform the image by rotation, scaling, intensity change, and noise; detect SIFT keypoints on the copy; overlay the geometrically warped original keypoints in a second colour and measure how well they match.
+\end{enumerate}
+
+\section{Image Selection}
+
+We use BSDS300 training image \#101087, a koala in a tree. The scene has both blob-like structures (eyes, nose, ear interiors, leaves) and sharp corners (claws, leaf junctions, the nose--fur boundary), so it is a useful test for LoG extrema and Harris corners. Following the assignment, the long axis is at most 1024 pixels; the source image is already smaller, so no downsampling was required.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.42\linewidth]{part3/input.jpg}
+    \caption{Part 3 input (BSDS300 \#101087).}
+    \label{fig:p3_input}
+\end{figure}
+
+\section{Part (a): Scale-Space Representation and LoG Extrema}
+
+\subsection{Laplacian of Gaussian}
+
+The image $I(x,y)$ is filtered at a geometric sequence of scales $\sigma_i = \sigma_0 k^i$ with $\sigma_0=1.6$, $k=1.2$, and $i=0,\dots,9$. The scale-normalized LoG kernel is
+\[
+\sigma^2\nabla^2 G_\sigma(x,y)
+=
+\frac{x^2+y^2-2\sigma^2}{2\pi\sigma^4}
+\exp\left(-\frac{x^2+y^2}{2\sigma^2}\right).
+\]
+We convolve with this kernel and take the absolute response $\mathcal{R}(x,y;\sigma)=\lvert \sigma^2\nabla^2 G_\sigma * I\rvert$. Figure~\ref{fig:p3_scale_space} shows $\mathcal{R}$ at five of the ten scales. Fine fur and leaf edges dominate small $\sigma$; coarser blobs (the face, ear disks, large leaves) appear at larger $\sigma$.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{part3/3a_scale_space.png}
+    \caption{Part (a): scale-normalized absolute LoG responses at five scales.}
+    \label{fig:p3_scale_space}
+\end{figure}
+
+\subsection{3D Local Maxima}
+
+A pixel $(x,y,s)$ is a scale-space extremum if it is strictly larger than its $3\times3\times3$ neighborhood and $\mathcal{R}>\tau_{\mathrm{LoG}}=0.12\,\mathcal{R}_{\max}$. Extrema on the first/last scale and an 8-pixel image border are discarded because their neighborhoods are incomplete. Circle radius is $r=\sqrt{2}\,\sigma$, the characteristic LoG blob radius.
+
+This yields 616 discrete extrema (Figure~\ref{fig:p3_log_extrema}). Many sit on repetitive fur texture, which is expected for an unfiltered LoG detector and is the reason SIFT later applies contrast and cornerness tests.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.32\linewidth]{part3/3a_log_extrema.png}
+    \caption{Part (a): discrete 3D maxima of $\lvert\mathrm{LoG}\rvert$, drawn as scale-proportional circles.}
+    \label{fig:p3_log_extrema}
+\end{figure}
+
+\subsection{Subpixel Localization}
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{part3/3a_subpixel.png}
+    \caption{Part (a): discrete maxima, subpixel-refined maxima, and a zoomed overlay of integer vs.\ refined centers.}
+    \label{fig:p3_subpixel}
+\end{figure}
+
+Around each discrete sample $\mathbf{x}_0=(x,y,\sigma)^T$ we fit a local quadratic of the scale-space function $\mathcal{D}$:
+\[
+\hat{\mathbf{x}}
+=
+-\mathbf{H}^{-1}\nabla\mathcal{D},
+\qquad
+\mathcal{D}(\hat{\mathbf{x}})
+=
+\mathcal{D}(\mathbf{x}_0)+\tfrac12\nabla\mathcal{D}^T\hat{\mathbf{x}}.
+\]
+Candidates with any coordinate of $\hat{\mathbf{x}}$ larger than $0.5$ samples, or a singular Hessian, are rejected as poorly localized (227 of 616). The remaining 389 points have a mean spatial shift of $0.32$ pixels (maximum $0.65$).
+
+The main improvement is therefore not a large visible jump of circle centers, but the removal of unstable peaks whose interpolated maximum does not lie in the same pixel. Figure~\ref{fig:p3_subpixel} compares discrete maxima, the refined set, and a face crop with integer centers (red) linked to refined centers (cyan).
+
+\section{Part (b): Harris--Stephens Corner Detection}
+
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.62\linewidth]{part3/3b_harris_corners.png}
+    \caption{Part (b): determinant, trace, cornerness $R$, and 153 Harris corners on the original image.}
+    \label{fig:p3_harris}
+\end{figure}
+
+
+The structure tensor over a Gaussian window $g(\sigma_w)$ with $\sigma_w=1.5$ is
+\[
+\mathbf{M}
+=
+g(\sigma_w)*
+\begin{bmatrix} I_x^2 & I_x I_y \\ I_x I_y & I_y^2 \end{bmatrix}
+=
+\begin{bmatrix} S_{xx} & S_{xy} \\ S_{xy} & S_{yy} \end{bmatrix}.
+\]
+Harris cornerness uses the matrix invariants
+\[
+\det(\mathbf{M})=S_{xx}S_{yy}-S_{xy}^2,
+\qquad
+\mathrm{tr}(\mathbf{M})=S_{xx}+S_{yy},
+\qquad
+R=\det(\mathbf{M})-k\,(\mathrm{tr}(\mathbf{M}))^2
+\]
+with $k=0.04$. Corners are $5\times5$ peaks of $R$ above $0.02\,R_{\max}$.
+
+Figure~\ref{fig:p3_harris} matches the expected behaviour:
+\begin{itemize}
+    \item $\det(\mathbf{M})$ is large only where both principal curvatures are large (true corners: eyes, nose, claws, some leaf junctions).
+    \item $\mathrm{tr}(\mathbf{M})$ highlights all strong gradients, including the tree trunk and leaf edges.
+    \item $R$ is positive at corners, suppressed along straight edges, and near zero in flat regions.
+\end{itemize}
+Unlike LoG blobs, Harris is a single-scale detector, so it does not assign a characteristic radius to each point.
+
+\section{Part (c): SIFT Keypoint Criteria}
+
+Starting from the 389 subpixel extrema of (a), we apply the two SIFT tests separately and then together. Contrast uses the interpolated response $\mathcal{D}(\hat{\mathbf{x}})$. Cornerness uses the spatial Hessian of $\mathcal{D}$,
+\[
+\mathbf{H}
+=
+\begin{bmatrix} \mathcal{D}_{xx} & \mathcal{D}_{xy} \\ \mathcal{D}_{xy} & \mathcal{D}_{yy} \end{bmatrix},
+\qquad
+\frac{(\mathrm{tr}\,\mathbf{H})^2}{\det\mathbf{H}}
+=
+\frac{(r+1)^2}{r},
+\]
+and keeps a point only if this ratio is below $(r_{\mathrm{thr}}+1)^2/r_{\mathrm{thr}}$ (and $\det\mathbf{H}>0$).
+
+\subsection{Contrast Thresholds}
+
+Figure~\ref{fig:p3_contrast} varies $\tau_c\in\{0.12,0.22,0.35\}\,\mathcal{R}_{\max}$. Raising $\tau_c$ removes fur micro-blobs and keeps high-response structure: eyes, nose, ear disks, the sunlit claw, and larger leaves. Counts fall from 389 to 189 to 53.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{part3/3c_contrast_thresholds.png}
+    \caption{Part (c): high-contrast filter only, at three thresholds.}
+    \label{fig:p3_contrast}
+\end{figure}
+
+\subsection{Cornerness Thresholds}
+
+Figure~\ref{fig:p3_cornerness} varies the principal-curvature ratio $r\in\{4,8,16\}$. A smaller $r$ is stricter and prefers more circular blobs (255 points at $r=4$ vs.\ 377 at $r=16$). The effect is milder than contrast on this image, because many remaining LoG peaks are already reasonably isotropic.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\linewidth]{part3/3c_cornerness_thresholds.png}
+    \caption{Part (c): high-cornerness (edge-rejection) filter only, at three $r$ thresholds.}
+    \label{fig:p3_cornerness}
+\end{figure}
+
+\subsection{Combined Criteria}
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.42\linewidth]{part3/3c_sift_keypoints.png}
+    \caption{Part (c): final SIFT keypoints using both contrast and cornerness tests.}
+    \label{fig:p3_sift}
+\end{figure}
+
+The setting $\tau_c=0.22\,\mathcal{R}_{\max}$ and $r=8$ gives the best visual compromise: 159 keypoints (Figure~\ref{fig:p3_sift}). Fur clutter is reduced while the face, ears, claws, and foliage blobs remain.
+
+\section{Part (d): Transformation and Repeatability}
+
+A modified copy of the image is formed by:
+\begin{enumerate}
+    \item rotation by $\theta=20^\circ$ about the image centre,
+    \item uniform scaling by $0.85$,
+    \item intensity map $I'=0.9I+18$,
+    \item additive Gaussian noise $\eta\sim\mathcal{N}(0,8^2)$, clipped to $[0,255]$.
+\end{enumerate}
+Figure~\ref{fig:p3_transform} shows the original and the transformed copy.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.72\linewidth]{part3/3d_transform_preview.png}
+    \caption{Part (d): original image and the rotated, scaled, intensity-shifted, noisy copy.}
+    \label{fig:p3_transform}
+\end{figure}
+
+SIFT keypoints are detected on the transformed image with the same criteria as (c) (lime circles). The 159 original keypoints are mapped through the same affine transform; 156 remain inside the frame and are drawn as magenta dashed circles. A warped original point matches a newly detected point if the spatial distance is at most $\max(3, 0.35\sigma')$ pixels and the scale ratio is below $1.5$.
+
+\textbf{Match rate:} $81/156=51.9\%$. Strong, high-contrast blobs (eyes, nose, ear interiors, sunlit claw, some leaves) reappear near the warped locations. Repeatability is limited by (i) the $15\%$ scale change moving some peaks to a neighbouring discrete scale, (ii) intensity gain/bias plus noise altering LoG contrast enough to fail $\tau_c$, and (iii) fur texture extrema that are not stable under any of these perturbations. LoG itself is rotationally isotropic, so rotation is not the main failure mode.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.45\linewidth]{part3/3d_transformed_keypoints.png}
+    \caption{Part (d): lime = SIFT on the transformed image; magenta dashed = original keypoints warped into this frame.}
+    \label{fig:p3_repeat}
+\end{figure}
+
+
+
+\section{Discussion}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}l
+>{\centering\arraybackslash}X
+>{\centering\arraybackslash}X
+>{\centering\arraybackslash}X
+>{\centering\arraybackslash}X@{}}
+\toprule
+\textbf{Method} & \textbf{Primitive} & \textbf{Scale} & \textbf{Edge suppression} & \textbf{Count} \\
+\midrule
+LoG 3D extrema & Blobs & Yes & Low & 616 \\
+Subpixel LoG & Blobs & Yes & Low & 389 \\
+Harris--Stephens & Corners & No & High & 153 \\
+SIFT (both tests) & Blobs & Yes & High & 159 \\
+\bottomrule
+\end{tabularx}
+\caption{Summary of detectors in Part 3.}
+\label{tab:p3_summary}
+\end{table}
+
+\begin{itemize}
+    \item Harris finds localized corners (eyes, claws) but has no characteristic scale. LoG finds multi-scale blobs, including many unstable fur responses until SIFT filtering.
+    \item Contrast thresholding is the stronger of the two SIFT tests on this image; cornerness mainly removes elongated leaf-edge peaks.
+    \item Subpixel interpolation mainly rejects poorly conditioned peaks rather than moving accepted centers by a large amount.
+    \item About half of the filtered keypoints repeat after a combined rotation, scale, photometric, and noise transform; the most stable ones are the high-contrast anatomical blobs.
+\end{itemize}
+
+\end{document}

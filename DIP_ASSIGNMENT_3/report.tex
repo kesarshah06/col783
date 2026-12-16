@@ -1,0 +1,382 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=0.78in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{subcaption}
+\usepackage{float}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{tocloft}
+\setlist{nosep,leftmargin=*}
+\hypersetup{colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black}
+\setcounter{tocdepth}{2}
+\setcounter{secnumdepth}{2}
+\newcommand{\partheading}[1]{\clearpage\phantomsection\addcontentsline{toc}{section}{#1}\begin{center}\Large\bfseries #1\end{center}\vspace{0.5em}\hrule\vspace{1em}}
+\makeatletter
+\newcommand{\safeincludegraphics}[2][]{%
+  \IfFileExists{#2}{\includegraphics[#1]{#2}}{%
+    \begingroup\setlength{\fboxsep}{6pt}\fbox{\parbox[c][2.6cm][c]{0.78\linewidth}{\centering\small Image file not found:\\[3pt]{\detokenize{#2}}}}\endgroup}}
+\makeatother
+\begin{document}
+\begin{titlepage}
+\centering
+\IfFileExists{logo.png}{\includegraphics[width=0.58\textwidth]{logo.png}\par\vspace{1cm}}{\vspace*{1.2cm}\fbox{\parbox[c][2cm][c]{0.62\textwidth}{\centering\large COL783}}\par\vspace{1cm}}
+{\Huge\textbf{Assignment 3}}\\[0.5cm]
+{\Large Course: COL783}\\[1.5cm]
+\vfill
+Submitted By\\[0.3cm]
+Preksha Rathal : 2024CS50987\\
+Kesar Deval Shah : 2024CS10132\\[0.8cm]
+Instructor\\[0.3cm]
+Prof. Rahul Narain
+\vfill
+\end{titlepage}
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+
+\partheading{Part 1: Morphological Processing -- Water Body Segmentation and Granulometry}
+
+\section{Objective and Input Image}
+We use satellite imagery to (i) segment water from land, (ii) separate narrow rivers from broad lakes, and (iii) estimate typical river width. The selected image is from the \href{https://commons.wikimedia.org/wiki/Category:Satellite_pictures_of_rivers}{Wikimedia Commons river imagery collection}; its original dimensions are $1160\times960$ pixels.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.45\textwidth}\centering\safeincludegraphics[width=0.9\linewidth]{original_waterbody.png}\caption{Original colour image}\end{subfigure}\hfill
+\begin{subfigure}[b]{0.45\textwidth}\centering\safeincludegraphics[width=0.9\linewidth]{grayscale.png}\caption{Grayscale image}\end{subfigure}
+\caption{Input satellite image and grayscale conversion.}\label{fig:input}
+\end{figure}
+
+The RGB image is converted to grayscale using luminance, $I=0.2126R+0.7152G+0.0722B$, as implemented by {skimage.color.rgb2gray}. Water appears relatively dark, while land and vegetation are generally brighter, providing contrast for threshold-based segmentation.
+
+\section{Morphological Segmentation}
+
+\subsection{Closing and Black Top-Hat}
+Grayscale closing is dilation followed by erosion:
+\[
+\phi_F(f)=(f\oplus F)\ominus F,
+\]
+where dilation takes the neighbourhood maximum and erosion the neighbourhood minimum. A disk structuring element of radius $F=15$ pixels fills narrow dark channels while leaving broad dark regions largely unchanged.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.45\textwidth}\centering\safeincludegraphics[width=0.9\linewidth]{grayscale.png}\caption{Original grayscale}\end{subfigure}\hfill
+\begin{subfigure}[b]{0.45\textwidth}\centering\safeincludegraphics[width=0.9\linewidth]{closed.png}\caption{Closing, radius 15}\end{subfigure}
+\caption{Closing fills narrow rivers while broad lakes remain dark.}\label{fig:closing}
+\end{figure}
+
+The black top-hat transform highlights dark features filled by closing:
+\[
+\mathrm{BTH}(f)=\phi_F(f)-f.
+\]
+Bright responses therefore indicate candidate river pixels.
+
+\begin{figure}[H]
+\centering\safeincludegraphics[width=0.5\linewidth]{rivers_grayscale.png}
+\caption{Black top-hat response; bright regions identify narrow dark channels.}\label{fig:tophat}
+\end{figure}
+
+\subsection{Thresholding and Cleanup}
+Otsu's method selects a threshold by minimizing within-class variance (equivalently, maximizing between-class variance):
+\[
+T^*=\arg\min_T\left[\omega_0(T)\sigma_0^2(T)+\omega_1(T)\sigma_1^2(T)\right].
+\]
+For rivers, Otsu thresholding is applied to non-trivial top-hat pixels (values $>0.01$), followed by an opening with a radius-1 disk to remove isolated noise. For lakes, Otsu thresholding is applied directly to the closed image, where the remaining dark regions correspond to broad water bodies; a radius-2 opening removes small artifacts.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.45\textwidth}\centering\safeincludegraphics[width=0.9\linewidth]{rivers_binary.png}\caption{River mask}\end{subfigure}\hfill
+\begin{subfigure}[b]{0.45\textwidth}\centering\safeincludegraphics[width=0.9\linewidth]{lakes_binary.png}\caption{Lake mask}\end{subfigure}
+\caption{Separated binary masks for rivers and lakes.}\label{fig:separation}
+\end{figure}
+
+\section{Granulometry and River Width}
+Granulometry estimates feature sizes by opening the river mask with disks of increasing radius. Let $A(r)$ be the foreground area after opening with radius $r$. The pattern spectrum is
+\[
+\mathrm{PS}(r)=A(r-1)-A(r),\qquad r=1,\ldots,25,
+\]
+with $A(0)$ the original area. Its peak $r^*=\arg\max_r\mathrm{PS}(r)$ estimates the dominant feature half-width, giving $\mathrm{width}\approx2r^*$.
+
+\begin{figure}[H]
+\centering\safeincludegraphics[width=0.95\linewidth]{visualizations.png}
+\caption{Pipeline overview: grayscale input, closing, black top-hat, lake and river masks, and granulometry spectrum.}\label{fig:all_viz}
+\end{figure}
+
+\begin{table}[H]\centering
+\begin{tabular}{lc}\toprule
+\textbf{Quantity}&\textbf{Value}\\\midrule
+Peak disk radius $r^*$&5 pixels\\
+Estimated typical river width $2r^*$&\textbf{10 pixels}\\\bottomrule
+\end{tabular}
+\caption{Granulometry estimate.}\label{tab:granulometry}
+\end{table}
+
+The spectrum peaks at radius 5, suggesting a typical width of approximately 10 pixels. Smaller-radius responses may represent tributaries or noise; wider features may be classified as lakes. Physical width requires the image ground-sample distance—for example, at 30 m/pixel, 10 pixels would correspond to 300 m.
+
+\section{Discussion and Conclusion}
+The pipeline uses closing to fill narrow rivers, the black top-hat transform to highlight the filled regions, and thresholding to separate rivers and lakes. Openings at increasing radii then estimate river width. The closing radius is the key parameter: too small a radius leaves rivers unfilled, while too large a radius may fill small lakes. Connected river--lake boundaries, illumination variation, and the isotropic disk shape can also reduce accuracy. Despite these limitations, the method provides a simple parameter-driven approach to water-body separation and width estimation.
+
+\clearpage
+\partheading{Part 2: Image Transforms (DCT and Haar) -- Compression and Denoising}
+
+\section{Objective and Test Image}
+This part compares the Discrete Cosine Transform (DCT) and Haar wavelet transform for coefficient-truncation compression and threshold-based denoising. Both transforms concentrate much of a natural image's energy in a relatively small set of coefficients. The grayscale headphone image is resized to $512\times512$ pixels ($N=262{,}144$).
+
+\begin{figure}[H]\centering
+\safeincludegraphics[width=0.45\linewidth]{original_headphones.png}
+\caption{Grayscale test image containing smooth areas, edges, and fine detail.}\label{fig:original}
+\end{figure}
+
+\section{Transform Implementations}
+
+\subsection{Full and Block DCT}
+The orthonormal 2D DCT-II is
+\[
+C(u,v)=\alpha(u)\alpha(v)\sum_{x=0}^{M-1}\sum_{y=0}^{N-1}f(x,y)\cos\!\frac{(2x+1)u\pi}{2M}\cos\!\frac{(2y+1)v\pi}{2N},
+\]
+where $\alpha(0)=1/\sqrt K$ and $\alpha(k)=\sqrt{2/K}$ for $k>0$ along a dimension of length $K$. The transform is separable and concentrates energy in low-frequency coefficients. The inverse DCT reconstructs the image. We also apply DCT independently to non-overlapping $16\times16$ blocks; this adapts to local content and reduces working memory, but aggressive truncation may cause blocking artifacts.
+
+\subsection{Four-Level Haar Transform}
+The Haar scaling and wavelet functions are
+\[
+\phi(t)=\begin{cases}1&0\le t<1,\\0&\text{otherwise,}\end{cases}\quad
+\psi(t)=\begin{cases}1&0\le t<\tfrac12,\\-1&\tfrac12\le t<1,\\0&\text{otherwise.}\end{cases}
+\]
+At each level, the 2D transform produces LL (approximation), LH and HL (directional detail), and HH (diagonal detail) subbands. Four levels leave a $32\times32$ LL approximation. DCT and Haar are orthogonal transforms, enabling exact inverse reconstruction in the absence of coefficient modification.
+
+\section{Coefficient Visualisation and Reconstruction}
+For visualisation, coefficient magnitude is mapped using $V(u,v)=\log(1+|C(u,v)|)$. The DCT concentrates energy near the top-left low-frequency region; block DCT shows this structure in each block; Haar displays a multiresolution pyramid. Coefficient histograms are sharply peaked near zero, demonstrating sparsity.
+
+\begin{figure}[H]\centering
+\safeincludegraphics[width=0.95\linewidth]{transform_visualizations.png}
+\caption{Input, full and block DCT coefficients, Haar coefficients, and pixel/coefficient histograms.}\label{fig:transforms}
+\end{figure}
+
+\begin{table}[H]\centering
+\begin{tabular}{lc}\toprule
+\textbf{Transform}&\textbf{Maximum reconstruction error}\\\midrule
+Full DCT&0.0000\\
+Block DCT ($16\times16$)&0.0000\\
+Haar (4 levels)&0.0000\\\bottomrule
+\end{tabular}
+\caption{Inverse-transform reconstruction errors.}\label{tab:reconstruction}
+\end{table}
+
+\section{Lossy Compression by Coefficient Truncation}
+We retain the largest $1/16$ of coefficients by absolute value (threshold at the $93.75$th percentile), set the rest to zero, and apply the inverse transform. For an orthogonal transform $W$, coefficients $\mathbf c=W\mathbf f$ and reconstruction $\tilde{\mathbf f}=W^T\tilde{\mathbf c}$ satisfy
+\[
+\|\mathbf f-\tilde{\mathbf f}\|^2=\|W^T(\mathbf c-\tilde{\mathbf c})\|^2=\|\mathbf c-\tilde{\mathbf c}\|^2,
+\]
+by Parseval's theorem. Thus
+\[
+\mathrm{MSE}=\frac{1}{MN}\sum_{k\in\mathcal D}c_k^2,
+\]
+where $\mathcal D$ is the set of deleted coefficients. Consequently, retaining the largest-magnitude coefficients minimizes MSE for a fixed retained count.
+
+\begin{table}[H]\centering
+\begin{tabular}{lccc}\toprule
+\textbf{Transform}&\textbf{Actual MSE}&\textbf{Theoretical MSE}&\textbf{Match}\\\midrule
+Full DCT&3675.0418&3675.0418&\checkmark\\
+Haar (4 levels)&3838.2878&3838.2878&\checkmark\\\bottomrule
+\end{tabular}
+\caption{Numerical verification of the truncation MSE formula.}\label{tab:truncation}
+\end{table}
+
+The full DCT has slightly lower MSE than Haar at the same retention fraction. The global DCT may produce ringing, block DCT may produce boundary artifacts, and Haar can produce coarse-scale blockiness while localising edges.
+
+\begin{figure}[H]\centering
+\begin{subfigure}[b]{0.32\textwidth}\centering\safeincludegraphics[width=\linewidth]{reconstructed_truncated_dct.png}\caption{Full DCT (MSE 3675)}\end{subfigure}\hfill
+\begin{subfigure}[b]{0.32\textwidth}\centering\safeincludegraphics[width=\linewidth]{reconstructed_truncated_block_dct.png}\caption{Block DCT}\end{subfigure}\hfill
+\begin{subfigure}[b]{0.32\textwidth}\centering\safeincludegraphics[width=\linewidth]{reconstructed_truncated_haar.png}\caption{Haar (MSE 3838)}\end{subfigure}
+\caption{Reconstructions retaining only the largest $1/16$ of coefficients.}\label{fig:truncated}
+\end{figure}
+
+\section{Denoising by Thresholding}
+We add zero-mean Gaussian noise to obtain a noisy image with PSNR $20$ dB:
+\[
+\mathrm{PSNR}=10\log_{10}\frac{255^2}{\sigma_n^2}=20\quad\Rightarrow\quad \sigma_n^2=650.25,\;\sigma_n\approx25.5,
+\]
+so $g(x,y)=f(x,y)+n(x,y)$ with $n\sim\mathcal N(0,\sigma_n^2)$.
+
+\begin{figure}[H]\centering
+\begin{subfigure}[b]{0.45\textwidth}\centering\safeincludegraphics[width=0.85\linewidth]{original_headphones.png}\caption{Clean image}\end{subfigure}\hfill
+\begin{subfigure}[b]{0.45\textwidth}\centering\safeincludegraphics[width=0.85\linewidth]{noisy.png}\caption{Noisy image (20 dB)}\end{subfigure}
+\caption{Clean and noise-degraded input images.}\label{fig:noisy}
+\end{figure}
+
+Hard thresholding sets coefficients with $|c_k|<t$ to zero and preserves the rest. Soft thresholding uses $\tilde c_k=\operatorname{sign}(c_k)\max(|c_k|-t,0)$, shrinking retained coefficients toward zero. In the experiment, 20 thresholds were searched over $[0,0.2\max|c_k|]$ and the threshold with lowest MSE against the known clean image was selected. When the clean image is unavailable, the universal threshold $t_{\rm univ}=\sigma_n\sqrt{2\ln N}$ is a common alternative.
+
+\begin{figure}[H]\centering
+\begin{subfigure}[b]{0.45\textwidth}\centering\safeincludegraphics[width=0.85\linewidth]{denoised_dct_hard.png}\caption{DCT, hard}\end{subfigure}\hfill
+\begin{subfigure}[b]{0.45\textwidth}\centering\safeincludegraphics[width=0.85\linewidth]{denoised_dct_soft.png}\caption{DCT, soft}\end{subfigure}
+\vspace{0.4em}
+\begin{subfigure}[b]{0.45\textwidth}\centering\safeincludegraphics[width=0.85\linewidth]{denoised_haar_hard.png}\caption{Haar, hard}\end{subfigure}\hfill
+\begin{subfigure}[b]{0.45\textwidth}\centering\safeincludegraphics[width=0.85\linewidth]{denoised_haar_soft.png}\caption{Haar, soft}\end{subfigure}
+\caption{Denoising results for both transforms and thresholding rules.}\label{fig:denoised}
+\end{figure}
+
+\begin{table}[H]\centering
+\begin{tabular}{lcc}\toprule
+\textbf{Method}&\textbf{Transform}&\textbf{MSE}\\\midrule
+Hard thresholding&Full DCT&652.44\\
+Soft thresholding&Full DCT&652.44\\
+Hard thresholding&Haar (4 levels)&652.44\\
+Soft thresholding&Haar (4 levels)&652.44\\\midrule
+No denoising&, &650.25 (noise variance)\\\bottomrule
+\end{tabular}
+\caption{Reported denoising MSE values.}\label{tab:denoising}
+\end{table}
+
+The four reported methods have similar MSE (about 652). Hard thresholding preserves retained coefficient amplitudes but can introduce artifacts; soft thresholding generally looks smoother but shrinks amplitudes. DCT offers strong frequency compaction, while Haar provides multiresolution localisation and can preserve edge locations.
+
+\section{Conclusion}
+Both transforms give sparse image representations and exact reconstruction before coefficient modification. Keeping the largest coefficients minimises MSE for a fixed retained count, as verified numerically. In this experiment, full DCT gives lower truncation MSE than Haar (3675 versus 3838), while both transforms and thresholding methods report similar denoising MSE. The transforms trade global frequency compaction against spatial localisation and edge behaviour.
+
+\clearpage
+\partheading{Part 3: Predictive Coding and LZW Compression}
+
+\noindent\textbf{Objective.} This part studies how predictive coding reduces spatial redundancy in an image, how the residuals can be reconstructed losslessly, and how LZW dictionary coding changes the representation size. PNG uses predictive filters followed by DEFLATE (LZ77 plus Huffman coding); as specified in this assignment, LZW is used here in place of LZ77.
+
+\section{Predictive Coding with the Paeth Predictor}
+\subsection{Image and residual construction}
+We use a photograph with both smooth regions (the desk, laptop lid, and shadows) and fine detail (the keyboard, leaves, and headphone edges). The image is converted to 8-bit grayscale and resized to $512\times512$ pixels, so it contains $N=262{,}144$ pixels and requires $8N=2{,}097{,}152$ bits in an uncompressed 8-bit representation.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.39\linewidth}\centering\safeincludegraphics[width=0.88\linewidth]{og_input.jpg}\caption{Original colour image}\end{subfigure}\hfill
+\begin{subfigure}[b]{0.39\linewidth}\centering\safeincludegraphics[width=0.88\linewidth]{input.png}\caption{Grayscale image ($512\times512$)}\end{subfigure}
+\caption{Input image used for all experiments in Part 3.}
+\label{p3:fig:input}
+\end{figure}
+
+For each pixel, the encoder predicts an intensity $\hat I(r,c)$ using already available neighbouring pixels and stores the signed residual
+\[
+e(r,c)=I(r,c)-\hat I(r,c).
+\]
+The prediction rules are:
+\begin{itemize}
+\item Top-left pixel: predict zero, so its residual equals its intensity.
+\item First row: predict from the left, $\hat I(0,c)=I(0,c-1)$.
+\item First column: predict from above, $\hat I(r,0)=I(r-1,0)$.
+\item Interior pixels: use the Paeth predictor. With $A=I(r,c-1)$, $B=I(r-1,c)$, and $C=I(r-1,c-1)$, compute $p=A+B-C$ and select whichever of $A,B,C$ has the smallest absolute distance to $p$ (using a fixed, consistent tie-breaking order).
+\end{itemize}
+
+\begin{figure}[H]
+\centering\safeincludegraphics[width=0.98\linewidth]{paeth_prediction.png}
+\caption{Signed prediction residuals and their histogram. The residual image is displayed with a mid-grey offset for visualisation; the histogram shows that most residuals cluster near zero.}
+\label{p3:fig:residuals}
+\end{figure}
+
+\subsection{Residual statistics}
+The empirical residual distribution is concentrated around zero, indicating that neighbouring pixels are strongly correlated. For this image, the measured standard deviation is $\sigma=7.7376$ and the first-order empirical entropy is $H_{\mathrm{error}}=4.2311$ bits/symbol. The entropy is computed from the residual histogram as
+\[
+H_{\mathrm{error}}=-\sum_x p(x)\log_2 p(x),
+\]
+where $p(x)$ is the observed frequency of residual value $x$ divided by the number of pixels. This entropy is an ideal average coding cost for a memoryless model of the residuals; it is not itself a measured compressed-file size.
+
+\section{Exact Lossless Reconstruction}
+\begin{figure}[H]
+\centering\safeincludegraphics[width=0.98\linewidth]{reconstructed_from_entropy.png}
+\caption{Original grayscale image, reconstruction from the residuals, and absolute difference. The difference image is black because every reconstructed pixel matches the original.}
+\label{p3:fig:reconstruction}
+\end{figure}
+The decoder scans pixels in the same order as the encoder. It uses previously reconstructed neighbours to recompute the prediction and adds the residual:
+\[
+I_{\mathrm{reconstructed}}(r,c)=\hat I_{\mathrm{reconstructed}}(r,c)+e(r,c).
+\]
+Because the residual is stored exactly and the predictor is deterministic, reconstruction is lossless. We verified this by comparing the original and reconstructed arrays pixel by pixel; the maximum absolute difference is
+\[
+E_{\max}=\max_{r,c}|I(r,c)-I_{\mathrm{reconstructed}}(r,c)|=0.
+\]
+
+
+
+\section{LZW Encoder/Decoder and the KwKwK Case}
+\subsection{Decoder corner case}
+LZW starts with a dictionary containing the initial alphabet. During decoding, the encoder can emit a code for a phrase that the decoder has not yet inserted. In the standard KwKwK case, the received code equals the decoder's next available dictionary code. If the previous decoded phrase is $w$, the missing phrase is
+\[
+\text{phrase}=w+w[0],
+\]
+where $w[0]$ is the first symbol of $w$. The decoder must handle this case explicitly; otherwise, it attempts to look up a code that is not yet present in its dictionary.
+
+\subsection{All-zero test}
+We tested the implementation on 16 zero-valued input symbols using the binary initial alphabet $\{0,1\}$. The test input is shown as 16 eight-bit samples, so its uncompressed size is $16\times8=128$ bits. The encoder emits
+\[
+[0,\,2,\,3,\,4,\,5,\,0].
+\]
+The sequence contains six codes. The dictionary grows from its two initial entries to seven entries (codes $0$ through $6$), so three bits suffice for each code in this test. Ignoring framing and dictionary metadata, the output is $6\times3=18$ bits and the compression ratio is $128/18\approx7.11:1$. Decoding this sequence reproduces the original 16 zeros, including the KwKwK case where the decoder receives its next available dictionary code.
+
+\begin{figure}[H]
+\centering\safeincludegraphics[width=0.82\linewidth]{LZW_token_graph.png}
+\caption{Illustrative LZW output-code counts for different input sequences. Repeated symbols allow longer phrases to be represented by fewer codes than high-entropy data.}
+\label{p3:fig:lzw_growth}
+\end{figure}
+
+\section{Compression Results and Entropy-Based Bounds}
+\subsection{LZW applied to the residual stream}
+Applying LZW to the $262{,}144$ signed Paeth residuals, with the initial dictionary containing all 511 possible values from $-255$ through $255$, produced the following reported measurements:
+\begin{itemize}
+\item Output length: $78{,}254$ codes, approximately a $70.1\%$ reduction in symbol count relative to the residual stream.
+\item Final dictionary size: $78{,}764$ entries, requiring $\lceil\log_2(78{,}764)\rceil=17$ bits per code under a fixed-width representation.
+\item Empirical entropy of the output-code sequence: $H_{\mathrm{LZW}}=13.6309$ bits/code.
+\end{itemize}
+
+\begin{figure}[H]
+\centering\safeincludegraphics[width=0.70\linewidth]{rank_order_LZW.jpg}
+\caption{Rank-ordered frequencies of LZW output codes (logarithmic frequency axis). Code frequencies are non-uniform, so a subsequent entropy coder can reduce the average representation length.}
+\label{p3:fig:rank}
+\end{figure}
+
+\subsection{Comparison of ideal coding costs}
+The raw image contains $2{,}097{,}152$ bits. The following estimates compare the raw size with idealised or fixed-width representations. They exclude headers, codebook transmission, and other framing overhead, so they should not be interpreted as measured end-to-end file sizes.
+
+\begin{enumerate}
+\item \textbf{Predictive coding followed by ideal entropy coding.} The residual entropy gives the idealised ratio
+\[
+\mathrm{CR}_{\mathrm{ideal}}\approx\frac{8}{H_{\mathrm{error}}}=\frac{8}{4.2311}\approx1.89:1.
+\]
+This is an entropy-based limit for a memoryless residual model; actual Huffman coding may use more bits per symbol.
+\item \textbf{Predictive coding followed by fixed-width LZW codes.} At 17 bits per output code, the stream uses
+\[
+78{,}254\times17=1{,}330{,}318\text{ bits},\qquad
+\mathrm{CR}\approx\frac{2{,}097{,}152}{1{,}330{,}318}=1.58:1.
+\]
+\item \textbf{Predictive coding, LZW, then ideal entropy coding.} Using the empirical output-code entropy gives an idealised stream cost of
+\[
+78{,}254\times13.6309\approx1{,}066{,}672\text{ bits},\qquad
+\mathrm{CR}_{\mathrm{ideal}}\approx1.97:1.
+\]
+This is an entropy-based estimate; a real Huffman-coded stream will generally be slightly larger and also has implementation overhead.
+\end{enumerate}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{Representation} & \textbf{Estimated stream size} & \textbf{Ratio vs. raw}\\
+\midrule
+Raw 8-bit image & $2{,}097{,}152$ bits & $1.00:1$\\
+Residuals at ideal entropy cost & $\approx1{,}109{,}158$ bits & $\approx1.89:1$\\
+LZW codes at fixed 17-bit width & $1{,}330{,}318$ bits & $\approx1.58:1$\\
+LZW tokens at ideal entropy cost & $\approx1{,}066{,}672$ bits & $\approx1.97:1$\\
+\bottomrule
+\end{tabular}
+\caption{Idealised coding-cost comparison. Entropy-based rows are estimates, not measured Huffman output sizes.}
+\label{p3:tab:comparison}
+\end{table}
+
+\begin{figure}[H]
+\centering\safeincludegraphics[width=0.74\linewidth]{compression_eff.png}
+\caption{Comparison of the reported compression ratios. The entropy-based values represent idealised estimates; the fixed-width LZW value assumes 17 bits per code.}
+\label{p3:fig:compression}
+\end{figure}
+
+\section{Conclusion}
+Paeth prediction reduces the residual entropy to $4.2311$ bits/symbol, and decoding reconstructs the image exactly. LZW reduces $262{,}144$ residuals to $78{,}254$ codes; fixed-width 17-bit codes give an estimated ratio of $1.58:1$. Entropy coding the non-uniform LZW codes has an idealised ratio of about $1.97:1$. These estimates exclude metadata and are not measured file sizes.
+\end{document}

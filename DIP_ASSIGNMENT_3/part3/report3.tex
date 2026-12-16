@@ -1,0 +1,161 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=0.78in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{subcaption}
+\usepackage{float}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+\hypersetup{colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black}
+\title{\textbf{Part 3: Predictive Coding and LZW Compression}}
+\author{}
+\date{}
+\begin{document}
+\maketitle
+\vspace{-1.5em}
+
+
+\section{Predictive Coding with the Paeth Predictor}
+\subsection{Image and residual construction}
+We use a photograph with both smooth regions (the desk, laptop lid, and shadows) and fine detail (the keyboard, leaves, and headphone edges). The image is converted to 8-bit grayscale and resized to $512\times512$ pixels, so it contains $N=262{,}144$ pixels and requires $8N=2{,}097{,}152$ bits in an uncompressed 8-bit representation.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.39\linewidth}\centering\includegraphics[width=0.88\linewidth]{og_input.jpg}\caption{Original colour image}\end{subfigure}\hfill
+\begin{subfigure}[b]{0.39\linewidth}\centering\includegraphics[width=0.88\linewidth]{input.png}\caption{Grayscale image ($512\times512$)}\end{subfigure}
+\caption{Input image used for all experiments in Part 3.}
+\label{fig:input}
+\end{figure}
+
+For each pixel, the encoder predicts an intensity $\hat I(r,c)$ using already available neighbouring pixels and stores the signed residual
+\[
+e(r,c)=I(r,c)-\hat I(r,c).
+\]
+The prediction rules are:
+\begin{itemize}
+\item Top-left pixel: predict zero, so its residual equals its intensity.
+\item First row: predict from the left, $\hat I(0,c)=I(0,c-1)$.
+\item First column: predict from above, $\hat I(r,0)=I(r-1,0)$.
+\item Interior pixels: use the Paeth predictor. With $A=I(r,c-1)$, $B=I(r-1,c)$, and $C=I(r-1,c-1)$, compute $p=A+B-C$ and select whichever of $A,B,C$ has the smallest absolute distance to $p$ (using a fixed, consistent tie-breaking order).
+\end{itemize}
+
+\begin{figure}[H]
+\centering\includegraphics[width=0.98\linewidth]{paeth_prediction.png}
+\caption{Signed prediction residuals and their histogram. The residual image is displayed with a mid-grey offset for visualisation; the histogram shows that most residuals cluster near zero.}
+\label{fig:residuals}
+\end{figure}
+
+\subsection{Residual statistics}
+
+\begin{figure}[H]
+\centering\includegraphics[width=0.98\linewidth]{reconstructed_from_entropy.png}
+\caption{Original grayscale image, reconstruction from the residuals, and absolute difference. The difference image is black because every reconstructed pixel matches the original.}
+\label{fig:reconstruction}
+\end{figure}
+The empirical residual distribution is concentrated around zero, indicating that neighbouring pixels are strongly correlated. For this image, the measured standard deviation is $\sigma=7.7376$ and the first-order empirical entropy is $H_{\mathrm{error}}=4.2311$ bits/symbol. The entropy is computed from the residual histogram as
+\[
+H_{\mathrm{error}}=-\sum_x p(x)\log_2 p(x),
+\]
+where $p(x)$ is the observed frequency of residual value $x$ divided by the number of pixels. This entropy is an ideal average coding cost for a memoryless model of the residuals; it is not itself a measured compressed-file size.
+
+\section{Exact Lossless Reconstruction}
+The decoder scans pixels in the same order as the encoder. It uses previously reconstructed neighbours to recompute the prediction and adds the residual:
+\[
+I_{\mathrm{reconstructed}}(r,c)=\hat I_{\mathrm{reconstructed}}(r,c)+e(r,c).
+\]
+Because the residual is stored exactly and the predictor is deterministic, reconstruction is lossless. We verified this by comparing the original and reconstructed arrays pixel by pixel; the maximum absolute difference is
+\[
+E_{\max}=\max_{r,c}|I(r,c)-I_{\mathrm{reconstructed}}(r,c)|=0.
+\]
+
+
+
+\section{LZW Encoder/Decoder and the KwKwK Case}
+\subsection{Decoder corner case}
+LZW starts with a dictionary containing the initial alphabet. During decoding, the encoder can emit a code for a phrase that the decoder has not yet inserted. In the standard KwKwK case, the received code equals the decoder's next available dictionary code. If the previous decoded phrase is $w$, the missing phrase is
+\[
+\text{phrase}=w+w[0],
+\]
+where $w[0]$ is the first symbol of $w$. The decoder must handle this case explicitly; otherwise, it attempts to look up a code that is not yet present in its dictionary.
+
+\subsection{All-zero test}
+We tested the implementation on 16 zero-valued input symbols using the binary initial alphabet $\{0,1\}$. The test input is shown as 16 eight-bit samples, so its uncompressed size is $16\times8=128$ bits. The encoder emits
+\[
+[0,\,2,\,3,\,4,\,5,\,0].
+\]
+The sequence contains six codes. The dictionary grows from its two initial entries to seven entries (codes $0$ through $6$), so three bits suffice for each code in this test. Ignoring framing and dictionary metadata, the output is $6\times3=18$ bits and the compression ratio is $128/18\approx7.11:1$. Decoding this sequence reproduces the original 16 zeros, including the KwKwK case where the decoder receives its next available dictionary code.
+
+\begin{figure}[H]
+\centering\includegraphics[width=0.82\linewidth]{LZW_token_graph.png}
+\caption{Illustrative LZW output-code counts for different input sequences. Repeated symbols allow longer phrases to be represented by fewer codes than high-entropy data.}
+\label{fig:lzw_growth}
+\end{figure}
+
+\section{Compression Results and Entropy-Based Bounds}
+\subsection{LZW applied to the residual stream}
+Applying LZW to the $262{,}144$ signed Paeth residuals, with the initial dictionary containing all 511 possible values from $-255$ through $255$, produced the following reported measurements:
+\begin{itemize}
+\item Output length: $78{,}254$ codes, approximately a $70.1\%$ reduction in symbol count relative to the residual stream.
+\item Final dictionary size: $78{,}764$ entries, requiring $\lceil\log_2(78{,}764)\rceil=17$ bits per code under a fixed-width representation.
+\item Empirical entropy of the output-code sequence: $H_{\mathrm{LZW}}=13.6309$ bits/code.
+\end{itemize}
+
+\begin{figure}[H]
+\centering\includegraphics[width=0.70\linewidth]{rank_order_LZW.jpg}
+\caption{Rank-ordered frequencies of LZW output codes (logarithmic frequency axis). Code frequencies are non-uniform, so a subsequent entropy coder can reduce the average representation length.}
+\label{fig:rank}
+\end{figure}
+
+\subsection{Comparison of ideal coding costs}
+The raw image contains $2{,}097{,}152$ bits. The following estimates compare the raw size with idealised or fixed-width representations. They exclude headers, codebook transmission, and other framing overhead, so they should not be interpreted as measured end-to-end file sizes.
+
+\begin{enumerate}
+\item {Predictive coding followed by ideal entropy coding.} The residual entropy gives the idealised ratio
+\[
+\mathrm{CR}_{\mathrm{ideal}}=\frac{8}{H_{\mathrm{error}}}=\frac{8}{4.2311}=1.89:1.
+\]
+This is an entropy-based limit for a memoryless residual model; actual Huffman coding may use more bits per symbol.
+\item {Predictive coding followed by fixed-width LZW codes.} At 17 bits per output code, the stream uses
+\[
+78{,}254\times17=1{,}330{,}318\text{ bits},\qquad
+\mathrm{CR}=\frac{2{,}097{,}152}{1{,}330{,}318}=1.58:1.
+\]
+\item {Predictive coding, LZW, then ideal entropy coding.} Using the empirical output-code entropy gives an idealised stream cost of
+\[
+78{,}254\times13.6309=1{,}066{,}672\text{ bits},\qquad
+\mathrm{CR}_{\mathrm{ideal}}=1.97:1.
+\]
+This is an entropy-based estimate; a real Huffman-coded stream will generally be slightly larger and also has implementation overhead.
+\end{enumerate}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{Representation} & \textbf{Estimated stream size} & \textbf{Ratio vs. raw}\\
+\midrule
+Raw 8-bit image & $2{,}097{,}152$ bits & $1.00:1$\\
+Residuals at ideal entropy cost & $1{,}109{,}158$ bits & $1.89:1$\\
+LZW codes at fixed 17-bit width & $1{,}330{,}318$ bits & $1.58:1$\\
+LZW tokens at ideal entropy cost & $1{,}066{,}672$ bits & $1.97:1$\\
+\bottomrule
+\end{tabular}
+\caption{Idealised coding-cost comparison. Entropy-based rows are estimates, not measured Huffman output sizes.}
+\label{tab:comparison}
+\end{table}
+
+\begin{figure}[H]
+\centering\includegraphics[width=0.74\linewidth]{compression_eff.png}
+\caption{Comparison of the reported compression ratios. The entropy-based values represent idealised estimates; the fixed-width LZW value assumes 17 bits per code.}
+\label{fig:compression}
+\end{figure}
+
+\section{Conclusion}
+Paeth prediction reduces the residual entropy to $4.2311$ bits/symbol, and decoding reconstructs the image exactly. LZW reduces $262{,}144$ residuals to $78{,}254$ codes; fixed-width 17-bit codes give an estimated ratio of $1.58:1$. Entropy coding the non-uniform LZW codes has an idealised ratio of about $1.97:1$. These estimates exclude metadata and are not measured file sizes.
+
+\end{document}

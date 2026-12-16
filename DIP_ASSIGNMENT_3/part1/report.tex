@@ -1,0 +1,269 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[margin=0.85in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{subcaption}
+\usepackage{float}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{microtype}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=blue!70!black,
+    urlcolor=blue!70!black
+}
+
+\title{\textbf{\Large Part 1: Morphological Processing -- Water Body Segmentation and Granulometry}}
+\author{}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{Introduction and Image Selection}
+
+This part of the assignment addresses the use of morphological image processing techniques to analyze satellite imagery of water bodies. The tasks are threefold: (1)~segment water regions from land using thresholding and morphological operations, (2)~separate rivers from lakes using morphological filtering, and (3)~estimate the typical widths of rivers using granulometry.
+
+We selected a satellite image from the \href{https://commons.wikimedia.org/wiki/Category:Satellite_pictures_of_rivers}{Wikimedia Commons satellite pictures of rivers} collection. The chosen image depicts a landscape containing both rivers (narrow, elongated water features) and lakes (broad, compact water bodies), making it an ideal test case for morphological separation. The original image has dimensions $1160 \times 960$ pixels and was converted to grayscale for all subsequent processing.
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.45\textwidth}
+        \centering
+        \includegraphics[width=0.9\linewidth]{output_images/original.png}
+        \caption{Original color satellite image}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.45\textwidth}
+        \centering
+        \includegraphics[width=0.9\linewidth]{output_images/grayscale.png}
+        \caption{Grayscale conversion}
+    \end{subfigure}
+    \caption{Input satellite image and its grayscale version used for analysis.}
+    \label{fig:input}
+\end{figure}
+
+
+\section{Preprocessing and Grayscale Conversion}
+
+The original RGB satellite image was converted to an intensity (grayscale) image using the standard luminance formula:
+\[
+I(x,y) = 0.2126\,R(x,y) + 0.7152\,G(x,y) + 0.0722\,B(x,y),
+\]
+which weights the color channels according to human perceptual sensitivity. In our implementation, this was performed using \texttt{skimage.color.rgb2gray}, which normalizes the result to the range $[0, 1]$.
+
+In the resulting grayscale image (Figure~\ref{fig:input}b), water bodies appear as \textbf{dark regions} because water has low reflectance in the visible and near-infrared bands captured by satellite sensors---it absorbs most incoming radiation rather than reflecting it. Land, vegetation, and urban areas appear brighter. This contrast forms the basis for our segmentation strategy.
+
+
+\section{Water Body Segmentation via Thresholding}
+
+\subsection{Morphological Closing for Illumination Normalization}
+
+Before thresholding, we apply a \textbf{grayscale morphological closing} operation to help separate features by size. Morphological closing is defined as a dilation followed by an erosion:
+\[
+\phi_F(f) = (f \oplus F) \ominus F,
+\]
+where $f$ is the input image, $F$ is the structuring element, $\oplus$ denotes dilation, and $\ominus$ denotes erosion.
+
+\textbf{Dilation} of $f$ by structuring element $F$ at pixel $(x,y)$ is:
+\[
+(f \oplus F)(x,y) = \max_{(s,t) \in F} f(x-s, y-t),
+\]
+i.e., the maximum value of $f$ in the neighborhood defined by $F$.
+
+\textbf{Erosion} of $f$ by $F$ at $(x,y)$ is:
+\[
+(f \ominus F)(x,y) = \min_{(s,t) \in F} f(x-s, y-t),
+\]
+i.e., the minimum value in the neighborhood.
+
+The closing operation has a crucial geometric interpretation: it ``fills in'' dark features (valleys) in the image that are \emph{narrower than the structuring element}, while leaving broader dark regions essentially unchanged. We use a \textbf{disk-shaped} structuring element of radius $F = 15$ pixels, chosen so that it is:
+\begin{itemize}
+    \item \textbf{Larger} than the maximum river width --- rivers, being narrow, are completely filled in by the closing operation.
+    \item \textbf{Smaller} than the lakes --- lakes, being broad, remain largely unaffected.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.45\textwidth}
+        \centering
+        \includegraphics[width=0.9\linewidth]{output_images/grayscale.png}
+        \caption{Original grayscale image}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.45\textwidth}
+        \centering
+        \includegraphics[width=0.9\linewidth]{output_images/closed.png}
+        \caption{After closing with disk($F = 15$)}
+    \end{subfigure}
+    \caption{Effect of grayscale closing. The rivers (narrow dark channels) have been filled in, while the lakes (broad dark regions) remain dark.}
+    \label{fig:closing}
+\end{figure}
+
+\subsection{The Black Top-Hat Transform}
+
+The \textbf{black top-hat} (or bottom-hat) transform is defined as the difference between the morphologically closed image and the original:
+\[
+\text{BTH}(f) = \phi_F(f) - f.
+\]
+This transform extracts exactly those features that were ``filled in'' by the closing---that is, the dark, narrow structures (rivers). In regions where the closing had no effect (flat areas or features broader than $F$), the difference is zero. Where a narrow dark channel was filled, the difference is positive.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{output_images/rivers_grayscale.png}
+    \caption{Black top-hat transform result (closed $-$ original), displayed with a ``hot'' colormap. Bright pixels indicate narrow dark features that were filled by the closing---these correspond to rivers.}
+    \label{fig:tophat}
+\end{figure}
+
+\subsection{Otsu's Thresholding}
+
+To convert the continuous-valued top-hat result into a binary river mask, we apply \textbf{Otsu's method}. Otsu's algorithm automatically selects the threshold $T^*$ that minimizes the weighted sum of intra-class variances:
+\[
+T^* = \arg\min_T \left[\omega_0(T)\,\sigma_0^2(T) + \omega_1(T)\,\sigma_1^2(T)\right],
+\]
+where $\omega_0, \omega_1$ are the class probabilities and $\sigma_0^2, \sigma_1^2$ are the class variances for the two groups of pixels separated by threshold $T$. This is equivalent to maximizing the inter-class variance, producing an optimal separation between foreground (river pixels) and background.
+
+We apply Otsu's threshold to the non-trivial portion of the top-hat image (pixels with value $> 0.01$) to avoid the large background peak biasing the threshold.
+
+\subsection{Morphological Cleanup}
+
+After thresholding, we apply a small \textbf{morphological opening} (erosion followed by dilation) with a disk of radius 1 to remove isolated noise pixels:
+\[
+\gamma_B(f) = (f \ominus B) \oplus B.
+\]
+Opening removes bright features smaller than the structuring element $B$, effectively cleaning up salt noise without significantly altering the river structures.
+
+
+\section{Separation of Rivers and Lakes}
+
+The key insight behind our separation strategy is that morphological closing acts as a \textbf{size-selective filter}:
+
+\begin{enumerate}
+    \item \textbf{Rivers} are narrow, elongated dark features. A closing with disk radius $F=15$ fills them in completely, raising them to the brightness level of the surrounding land.
+    \item \textbf{Lakes} are broad, compact dark features. The same closing cannot fill them---the structuring element cannot bridge across the lake---so they remain dark.
+\end{enumerate}
+
+\paragraph{Extracting Rivers.} The black top-hat transform $\text{BTH} = \phi_F(f) - f$ captures precisely the difference caused by filling, which highlights the rivers. Thresholding this with Otsu's method yields the binary river mask.
+
+\paragraph{Extracting Lakes.} Since the closed image has the rivers filled (brightened) but the lakes left dark, we apply Otsu's threshold directly to the \emph{closed image}. Pixels below this threshold in the closed image represent the remaining dark regions---the lakes. A morphological opening with disk radius 2 cleans up small artifacts.
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.45\textwidth}
+        \centering
+        \includegraphics[width=0.9\linewidth]{output_images/rivers_binary.png}
+        \caption{Isolated rivers (binary)}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.45\textwidth}
+        \centering
+        \includegraphics[width=0.9\linewidth]{output_images/lakes_binary.png}
+        \caption{Isolated lakes (binary)}
+    \end{subfigure}
+    \caption{Morphological separation of rivers and lakes. The closing-based approach successfully isolates narrow water channels from broad water bodies.}
+    \label{fig:separation}
+\end{figure}
+
+
+\section{Granulometry Analysis}
+
+\subsection{Concept and Theory}
+
+\textbf{Granulometry} is a morphological technique for analyzing the size distribution of features in a binary image, analogous to mechanical sieving in geology. The idea is to progressively ``sieve'' the image using morphological openings with structuring elements of increasing size: at each radius $r$, features smaller than the structuring element are removed.
+
+Let $A(r)$ denote the total foreground area remaining after opening the binary river mask with a disk of radius $r$:
+\[
+A(r) = \sum_{(x,y)} \gamma_{D_r}(\text{rivers})(x,y),
+\]
+where $\gamma_{D_r}$ is the morphological opening with disk $D_r$ of radius $r$.
+
+As $r$ increases, $A(r)$ decreases monotonically (opening is anti-extensive and increasing the structuring element removes more features). The \textbf{pattern spectrum} is defined as the negative discrete derivative of the area curve:
+\[
+\text{PS}(r) = A(r-1) - A(r), \quad r = 1, 2, \ldots, r_{\max},
+\]
+with the convention $A(0) = A_{\text{original}}$. Each value $\text{PS}(r)$ represents the amount of foreground area lost when the structuring element radius increases from $r-1$ to $r$. A peak in the pattern spectrum at radius $r^*$ indicates that many features have a ``radius'' (half-width) of approximately $r^*$, since those features are removed precisely when the disk radius reaches $r^*$.
+
+The relationship between the structuring element radius and the feature width is:
+\[
+\text{Width} \approx 2 \times r^*,
+\]
+since the disk structuring element has a diameter of $2r$.
+
+\subsection{Implementation}
+
+We compute the pattern spectrum for the isolated river binary image by iterating over disk radii from $r = 1$ to $r = 25$:
+
+\begin{enumerate}
+    \item For each radius $r$, open the river mask with $D_r$ and compute the total foreground area $A(r)$.
+    \item Compute $\text{PS}(r) = A(r-1) - A(r)$.
+    \item Identify the peak: $r^* = \arg\max_r \text{PS}(r)$.
+\end{enumerate}
+
+\subsection{Results}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{output_images/visualizations.png}
+    \caption{Complete pipeline visualization. Top row: original grayscale, closed image, black top-hat. Bottom row: isolated lakes, isolated rivers, and granulometry pattern spectrum.}
+    \label{fig:all_viz}
+\end{figure}
+
+The granulometry analysis yields the following results:
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lc}
+\toprule
+\textbf{Quantity} & \textbf{Value} \\
+\midrule
+Peak disk radius ($r^*$) & 5 pixels \\
+Estimated typical river width & $2 \times 5 = \mathbf{10}$ pixels \\
+\bottomrule
+\end{tabular}
+\caption{Granulometry results for river width estimation.}
+\label{tab:granulometry}
+\end{table}
+
+The pattern spectrum (bar chart in Figure~\ref{fig:all_viz}, bottom right) shows a clear peak at $r = 5$. This indicates that the dominant river features in the image have a half-width of approximately 5~pixels, corresponding to a full width of approximately \textbf{10~pixels}.
+
+The distribution is relatively concentrated, suggesting that the rivers in this image have a fairly uniform width. The rapid drop-off of the pattern spectrum for $r > 5$ confirms that few river features exceed this width (those broader features were classified as lakes by the closing-based separation). The non-zero values for small radii ($r < 5$) correspond to narrower tributaries and noise artifacts.
+
+\textbf{Physical interpretation:} To convert the pixel-based width to physical distance, one would need the spatial resolution (ground sample distance) of the satellite sensor. For instance, if the image resolution were 30~m/pixel (typical for Landsat), the estimated river width would be $10 \times 30 = 300$~m.
+
+
+\section{Discussion and Conclusions}
+
+\subsection{Summary of Method}
+
+Our approach to separating rivers from lakes relies entirely on morphological operations and can be summarized as a three-step pipeline:
+
+\begin{enumerate}
+    \item \textbf{Grayscale closing} with a disk larger than the river width but smaller than the lake extent fills in the rivers while preserving the lakes.
+    \item \textbf{Black top-hat transform} extracts the filled-in regions (rivers); thresholding the closed image directly yields the remaining dark regions (lakes).
+    \item \textbf{Granulometric sieving} via openings with increasing disk sizes produces a pattern spectrum from which the typical river width is estimated.
+\end{enumerate}
+
+\subsection{Parameter Sensitivity}
+
+The most critical parameter is the \textbf{closing radius} $F$. If $F$ is too small, rivers are not fully filled and some river pixels leak into the lake mask. If $F$ is too large, small lakes are also filled and misclassified as rivers. The value $F = 15$ was chosen through trial and error to give the best visual separation for this particular image.
+
+The \textbf{granulometry range} ($r_{\max} = 25$) was chosen to be comfortably larger than the expected river width, ensuring the full pattern spectrum peak is captured.
+
+\subsection{Limitations}
+
+\begin{itemize}
+    \item \textbf{Connected water bodies:} If a river flows into a lake with no clear boundary, the morphological approach may not cleanly separate them at the junction.
+    \item \textbf{Non-uniform illumination:} Variations in water color due to sediment, depth, or sun glint can cause some water pixels to appear bright and be missed by thresholding.
+    \item \textbf{Structuring element shape:} We use a disk, which is isotropic. Rivers that curve sharply or have highly irregular shapes may not be uniformly captured.
+    \item \textbf{Granulometry assumes convex features:} The pattern spectrum estimates the ``radius'' as measured by a disk. For very sinuous rivers, the width estimate may differ from the true cross-sectional width.
+\end{itemize}
+
+Despite these limitations, the morphological approach provides a simple, effective, and entirely parameter-driven method for water body classification and river width estimation from satellite imagery.
+
+\end{document}

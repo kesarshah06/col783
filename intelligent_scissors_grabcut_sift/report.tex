@@ -1,0 +1,1031 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[margin=0.78in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{subcaption}
+\usepackage{float}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{tocloft}
+
+\setlist{nosep,leftmargin=*}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    citecolor=blue!60!black,
+    urlcolor=blue!60!black
+}
+
+\graphicspath{{./}{part1/}{part2/}{part3/}{part1/image1/}{part2/image2/}}
+
+\setcounter{tocdepth}{2}
+\setcounter{secnumdepth}{2}
+
+\makeatletter
+\renewcommand{\maketitle}{%
+  \begin{center}%
+    \vspace*{0.2em}%
+    {\Large\bfseries \@title \par}%
+    \vspace{0.8em}%
+  \end{center}%
+  \par
+}
+\newcommand{\safeincludegraphics}[2][]{%
+  \IfFileExists{#2}{\includegraphics[#1]{#2}}{%
+    \begingroup\setlength{\fboxsep}{6pt}\fbox{\parbox[c][2.6cm][c]{0.78\linewidth}{\centering\small Image file not found:\\[3pt]{\detokenize{#2}}}}\endgroup}}
+\makeatother
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\IfFileExists{logo.png}{\includegraphics[width=0.58\textwidth]{logo.png}\par\vspace{1cm}}{\vspace*{1.2cm}\fbox{\parbox[c][2cm][c]{0.62\textwidth}{\centering\large COL783}}\par\vspace{1cm}}
+{\Huge\textbf{Assignment 4}}\\[0.5cm]
+{\Large Course: COL783}\\[1.5cm]
+\vfill
+Submitted By\\[0.3cm]
+Kesar Deval Shah : 2024CS10132\\
+Preksha Rathal : 2024CS50987\\[0.8cm]
+
+Instructor\\[0.3cm]
+Prof. Rahul Narain
+\vfill
+\end{titlepage}
+
+\pagenumbering{roman}
+{
+\hypersetup{linkcolor=black}
+\tableofcontents
+}
+\clearpage
+\pagenumbering{arabic}
+
+\phantomsection
+\addcontentsline{toc}{section}{\textbf{Part 1: Interactive Segmentation via Intelligent Scissors and Marr-Hildreth Edge Detection}}
+\title{\textbf{\Large Part 1: Interactive Segmentation via Intelligent Scissors and Marr-Hildreth Edge Detection}}
+\author{}
+\date{}
+
+\maketitle
+
+The \textbf{Intelligent Scissors} method formulates interactive segmentation as a shortest-path problem on a weighted graph. Each pixel is a vertex connected to its 8-connected neighbors, and edge costs are based on gradient magnitude, gradient orientation, and Laplacian of Gaussian zero-crossings. Dijkstra's algorithm finds paths that follow object boundaries. This report covers:
+
+\begin{enumerate}
+    \item \textbf{Edge Detection:} Implementing Marr-Hildreth filtering and studying $\sigma$ and threshold $t$.
+    \item \textbf{Graph and Costs:} Combining zero-crossing, gradient magnitude, and orientation features.
+    \item \textbf{Shortest Paths:} Applying Dijkstra's algorithm and comparing four cost configurations.
+    \item \textbf{Segmentation:} Connecting manually selected seeds and generating a binary mask.
+    \item \textbf{Modifications:} Comparing Canny edges and alternative feature weights.
+\end{enumerate}
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{image1/input.jpg}
+        \caption{Original input photograph ($321 \times 481$)}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.42\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{image1/seed.png}
+        \caption{Resized workspace ($200 \times 300$) with test seed}
+    \end{subfigure}
+    \caption{Input photograph of cosmos flowers and resized image used for segmentation.}
+    \label{fig:input}
+\end{figure}
+
+
+\section{Marr-Hildreth Edge Detection}
+
+\subsection{Mathematical Formulation}
+
+The Marr-Hildreth detector identifies edges at zero-crossings of the second derivative of a smoothed image. The image $I(x,y)$ is first smoothed using a 2D Gaussian kernel:
+
+\[
+G_\sigma(x,y) = \frac{1}{2\pi\sigma^2}
+\exp\left(-\frac{x^2+y^2}{2\sigma^2}\right)
+\]
+
+Applying the Laplacian is equivalent to convolving the original image with the \textbf{Laplacian of Gaussian (LoG)} kernel:
+
+\[
+\nabla^2(I * G_\sigma) = I * (\nabla^2 G_\sigma)
+\]
+
+where
+
+\[
+\nabla^2 G_\sigma(x,y) =
+\frac{x^2+y^2-2\sigma^2}{2\pi\sigma^6}
+\exp\left(-\frac{x^2+y^2}{2\sigma^2}\right)
+\]
+
+We compute the LoG response in discrete space using SciPy's Gaussian Laplace function. The parameter $\sigma$ controls the smoothing scale.
+
+\subsection{Zero-Crossing Detection and Slope Thresholding}
+
+A pixel is marked as a zero-crossing when its LoG response has the opposite sign to that of an 8-connected neighbor. We retain the crossing only when the absolute response difference is at least the \textbf{slope threshold} $t$:
+
+\[
+\text{crossing}(x,y) = \bigvee_{(dx,dy)\in N_8}
+\left[
+\text{LoG}(x,y)\text{LoG}(x+dx,y+dy)<0
+\;\land\;
+|\text{LoG}(x,y)-\text{LoG}(x+dx,y+dy)|\ge t
+\right]
+\]
+
+Figure below shows the grayscale image, LoG response, and binary zero-crossing map for $\sigma=1.5$ and $t=0.03$.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{image1/marr_hildreth.png}
+    \caption{Marr-Hildreth edge detection: grayscale input (left), LoG response (center), and binary zero-crossing map (right), using $\sigma=1.5$ and $t=0.03$.}
+    \label{fig:marr_hildreth}
+\end{figure}
+
+\subsection{Parameter Sensitivity Analysis}
+
+We study the effects of the Gaussian smoothing radius $\sigma$ and slope threshold $t$ by varying each while keeping the other fixed.
+
+\subsubsection{Effect of Gaussian Smoothing Radius ($\sigma$)}
+
+Figure below compares $\sigma \in \{0.5,1.5,2.5\}$ at fixed $t=0.015$:
+\begin{itemize}
+    \item \textbf{$\sigma=0.5$:} Fine details remain visible, but noise creates many false edges.
+    \item \textbf{$\sigma=1.5$:} Noise is reduced while the main flower boundary remains clear.
+    \item \textbf{$\sigma=2.5$:} Strong smoothing merges nearby edges and reduces boundary localization.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{image1/gaussian_radius_effect.png}
+    \caption{Effect of Gaussian smoothing radius $\sigma \in \{0.5, 1.5, 2.5\}$ with slope threshold held constant at $t = 0.015$. Increasing $\sigma$ transitions the detector from noisy micro-textures to coarse, delocalized macro-boundaries.}
+    \label{fig:sigma_effect}
+\end{figure}
+
+\subsubsection{Effect of Slope Threshold ($t$)}
+
+Figure below compares $t \in \{0.005,0.015,0.030\}$ at fixed $\sigma=1.5$:
+\begin{itemize}
+    \item \textbf{$t=0.005$:} Many weak crossings remain, creating dense responses in textured and shadowed regions.
+    \item \textbf{$t=0.015$:} Most background noise is removed while major boundaries remain.
+    \item \textbf{$t=0.030$:} Only stronger crossings remain, producing a sparser edge map.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{image1/slope_threshold_effect.png}
+    \caption{Effect of slope threshold $t \in \{0.005, 0.015, 0.030\}$ with $\sigma = 1.5$. Raising $t$ filters out low-contrast background clutter while preserving salient foreground transitions.}
+    \label{fig:threshold_effect}
+\end{figure}
+
+
+\section{Graph Construction and Feature-Based Cost Formulation}
+
+We represent the image as a directed graph $G=(V,E)$. Each pixel $p=(y,x)$ is a vertex connected to its 8-connected neighbors $q$. The edge cost $c(p,q)$ is low near likely boundaries and high in less suitable regions.
+
+\subsection{input image Feature Extraction}
+
+We compute three feature maps:
+\begin{enumerate}
+    \item \textbf{Continuous Zero-Crossing Strength ($S_z$):} Rather than a binary thresholded mask, we assign each pixel a continuous strength based on the maximum LoG jump across adjacent sign flips:
+    \[
+    S_z(x,y) = \max_{(dx, dy) \in N_8} \Big\{ |\text{LoG}(x,y) - \text{LoG}(x+dx, y+dy)| \cdot \mathbb{I}\big(\text{LoG}(x,y) \cdot \text{LoG}(x+dx, y+dy) < 0\big) \Big\}
+    \]
+    We normalize the map to $[0,1]$ using its 99th percentile.
+    \item \textbf{Gradient Magnitude ($G$):} Computed using Sobel kernels on a Gaussian-smoothed ($\sigma = 1.0$) luminance input image:
+    \[
+    G_x = \text{Sobel}_x(I_{\text{smooth}}), \quad G_y = \text{Sobel}_y(I_{\text{smooth}}), \quad G(x,y) = \sqrt{G_x^2 + G_y^2}
+    \]
+    We normalize it to $[0,1]$ using the 99th percentile.
+    \item \textbf{Gradient Orientation ($\theta$):} The spatial direction of maximum intensity change:
+    \[
+    \theta(x,y) = \operatorname{atan2}(G_y(x,y), G_x(x,y))
+    \]
+\end{enumerate}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{image1/gradient.png}
+    \caption{Spatial feature maps used for edge cost formulation: (left) continuous LoG zero-crossing strength $S_z$, (center) gradient magnitude $G$, (right) gradient orientation $\theta$ displayed via cyclic HSV colormap.}
+    \label{fig:gradient}
+\end{figure}
+
+\subsection{Local Edge Cost Terms}
+
+For a link from $p=(y,x)$ to $q=(ny,nx)$, let $\mathbf d=(nx-x,ny-y)$ and $\hat{\mathbf d}=\mathbf d/\|\mathbf d\|_2$. The edge cost has three components:
+
+\paragraph{1. Zero-Crossing Cost ($c_z$):} Inverse of the average zero-crossing strength at both link endpoints:
+\[
+c_z(p,q) = 1.0 - \frac{S_z(p) + S_z(q)}{2}
+\]
+Strong zero-crossings therefore have low cost.
+
+\paragraph{2. Gradient Magnitude Cost ($c_g$):} High gradient magnitude indicates strong edge presence. Inverting this yields:
+\[
+c_g(p,q) = 1.0 - \frac{G(p) + G(q)}{2}
+\]
+Strong gradients therefore have low cost.
+
+\paragraph{3. Gradient Direction Cost ($c_o$):} The image gradient $\nabla I=(G_x,G_y)$ is perpendicular to an edge, while movement along the boundary is tangential. Thus, the two directions should be orthogonal:
+\[
+\hat{\mathbf{g}} \cdot \hat{\mathbf{d}} = 0, \quad \text{where } \hat{\mathbf{g}} = \frac{\nabla I}{\|\nabla I\|_2}
+\]
+We measure this using the directional cost:
+\[
+c_o(p,q) = \frac{1}{2} \left( \left|\hat{\mathbf{g}}(p) \cdot \hat{\mathbf{d}}\right| + \left|\hat{\mathbf{g}}(q) \cdot \hat{\mathbf{d}}\right| \right)
+\]
+Movement along the edge gives zero cost, while movement across it gives maximum cost.
+
+\paragraph{Combined Weighted Cost ($c_{\text{comb}}$):}
+The combined cost is the weighted sum of the three terms, multiplied by the Euclidean step length to account for diagonal moves:
+\[
+c_{\text{comb}}(p,q) = \|\mathbf{d}\|_2 \cdot \left( w_z\,c_z(p,q) + w_g\,c_g(p,q) + w_o\,c_o(p,q) + \epsilon \right)
+\]
+We use $\epsilon=10^{-4}$ to keep edge costs positive. Unless stated otherwise, the weights are equal: $w_z=w_g=w_o=1/3$.
+
+
+\section{Dijkstra's Algorithm and Cumulative Distance Analysis}
+
+\subsection{Algorithmic Formulation}
+
+We implement Dijkstra's algorithm using a min-heap, a distance array, a visited array, and a predecessor array for path reconstruction. With $V=HW$ vertices and at most $8V$ edges, its time complexity is $\mathcal{O}(E\log V)$. On our $200\times300$ image, a full search takes under 0.8 seconds.
+
+\subsection{Distance Map Comparison Across Cost Regimes}
+
+We run Dijkstra's algorithm from seed $s=(150,150)$ using four cost configurations:
+\begin{enumerate}
+    \item \textbf{Zero-crossing only:} Paths favor LoG zero-crossings but may leave the boundary where responses have gaps (Figure~\ref{fig:distance_map}a).
+    \item \textbf{Gradient magnitude only:} Paths favor strong gradients but may drift across wide edge bands (Figure~\ref{fig:distance_map}b).
+    \item \textbf{Orientation only:} Movement across the gradient direction is penalized (Figure~\ref{fig:distance_map}c).
+    \item \textbf{Combined weights:} The three features provide complementary information and balance edge strength with direction (Figure~\ref{fig:distance_map}d).
+\end{enumerate}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.72\linewidth]{image1/distance_map.png}
+    \caption{Logarithmic cumulative distance maps $\log(1 + D)$ computed from seed $(150, 150)$ under four edge weight functions. Darker channels indicate low cumulative cost, revealing preferential wavefront propagation along object boundaries.}
+    \label{fig:distance_map}
+\end{figure}
+
+
+\section{Interactive Segmentation Results}
+
+\subsection{Seed Placement and Contour Snapping}
+
+We manually place 16 seeds along the right flower's boundary. For each consecutive pair $S_i,S_{i+1}$, we run Dijkstra's algorithm until the target is reached and reconstruct the shortest path using predecessor pointers:
+\[
+p_k = P[p_{k+1}]
+\]
+Joining the paths produces a closed contour.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{image1/boundary_seed.png}
+    \caption{Manually placed boundary seeds ($N=16$) overlaid on the input image with dashed linear segments connecting consecutive seed pairs prior to shortest-path optimization.}
+    \label{fig:boundary_seed}
+\end{figure}
+
+\subsection{Segmentation Mask Generation}
+
+We rasterize the closed contour $\mathcal C=\{(y_k,x_k)\}_{k=1}^K$ into a binary mask $M$ using OpenCV's polygon-filling function. The foreground is then extracted by pixel-wise masking:
+\[
+I_{\text{seg}}(y,x) = M(y,x) \cdot I(y,x)
+\]
+Figure below shows the selected seeds, shortest-path contour, and extracted flower.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{image1/segmentation_marr.png}
+    \caption{Interactive segmentation results using Marr-Hildreth Intelligent Scissors: (left) seeds, (center) live-wire optimal contour snapping to petal edges, (right) final extracted foreground flower.}
+    \label{fig:segmentation_marr}
+\end{figure}
+
+
+\section{Edge Weight Modifications and Evaluation}
+
+We evaluate two modifications to the edge cost function.
+
+\subsection{Modification 1: Canny Edge Detector Integration}
+
+We replace the LoG zero-crossing feature $S_z$ with a binary map from the \textbf{Canny edge detector}, using thresholds $T_{\text{low}}=50$ and $T_{\text{high}}=150$. Canny applies:
+\begin{enumerate}
+    \item Non-maximum suppression (NMS) along the gradient direction to enforce 1-pixel thin edge ridges.
+    \item Hysteresis thresholding with two limits to eliminate spurious isolated edges while maintaining edge continuity.
+\end{enumerate}
+
+Figure below compares the two edge features, and Figure~\ref{fig:segmentation_canny} shows the resulting segmentation.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\linewidth]{image1/canny_vs_marr.png}
+    \caption{Comparison of edge feature representations: (left) continuous LoG zero-crossing strength map, (right) Canny edge map after non-maximum suppression and hysteresis.}
+    \label{fig:canny_comp}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{image1/segmentation_canny.png}
+    \caption{Segmentation comparison: (left) Marr-Hildreth baseline, (center) Canny-based segmentation, (right) Canny-based live-wire boundary.}
+    \label{fig:segmentation_canny}
+\end{figure}
+
+\subsection{Modification 2: Weight Vector Rebalancing}
+
+The baseline uses equal weights, $\mathbf{w}_{\text{orig}}=(1/3,1/3,1/3)$. We compare these with weights that emphasize zero-crossings:
+\[
+\mathbf{w}_{\text{mod}} = (w_z, w_g, w_o) = (0.8, 0.1, 0.1)
+\]
+Figure below compares the resulting boundaries:
+\begin{itemize}
+    \item \textbf{Equal weights:} Gradient magnitude and orientation help guide paths where zero-crossings are weak.
+    \item \textbf{Zero-crossing emphasized:} The path relies more strongly on zero-crossings and may become less smooth in textured regions.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{image1/og_vs_modified_weight.png}
+    \caption{Impact of weight parameter rebalancing: (left) baseline equal weights ($1/3, 1/3, 1/3$), (center) zero-crossing prioritized ($0.8, 0.1, 0.1$), (right) side-by-side boundary overlay (yellow = equal weights, red = zero-crossing emphasized).}
+    \label{fig:weight_comp}
+\end{figure}
+
+
+\section{Discussion, Computational Complexity, and Limitations}
+
+\subsection{Algorithmic Complexity and Scalability}
+
+The main computational costs arise from edge detection, feature extraction, and shortest-path searches:
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.3}
+
+\begin{tabularx}{\textwidth}{
+    >{\raggedright\arraybackslash}p{0.19\textwidth}
+    >{\centering\arraybackslash}p{0.24\textwidth}
+    >{\centering\arraybackslash}p{0.29\textwidth}
+    >{\centering\arraybackslash}X
+}
+\toprule
+\textbf{Pipeline Stage} &
+\textbf{Algorithm / Method} &
+\textbf{Theoretical Complexity} &
+\textbf{Empirical Runtime} \\
+\midrule
+
+LoG Edge Detection
+& 2D Separable Gaussian Filtering
+& $\mathcal{O}(H \cdot W \cdot K_\sigma)$
+& $= 12$ ms \\
+
+Gradient and Feature Extraction
+& Sobel Kernels + Vector Math
+& $\mathcal{O}(H \cdot W)$
+& $= 8$ ms \\
+
+Single Dijkstra Propagation
+& Min-Heap Priority Queue
+& $\mathcal{O}(V \log V + E)$
+& $= 180$ ms \\
+
+Interactive Segment (Targeted)
+& Early-Exit Dijkstra
+& $\mathcal{O}(V_{\text{explored}} \log V_{\text{explored}})$
+& $= 35$ ms / seed \\
+
+Total Contour Extraction
+& 16 Interactive Seed Connections
+& $\sum_{i=1}^{16} \mathcal{O}(E_i \log V_i)$
+& $= 0.52$ s \\
+
+\bottomrule
+\end{tabularx}
+
+\caption{Computational complexity and empirical runtime across each pipeline stage.}
+\label{tab:runtime}
+\end{table}
+
+Stopping Dijkstra's search when the destination is reached avoids exploring the entire image for each seed pair.
+
+\subsection{Failure Modes and Limitations}
+
+The method has several limitations:
+\begin{enumerate}
+    \item \textbf{Sparse seeds:} Seeds placed too far apart may allow the shortest path to cut across deep concavities.
+    \item \textbf{Low contrast:} Weak object boundaries can cause paths to follow stronger nearby background edges.
+    \item \textbf{LoG delocalization:} Large smoothing radii can shift zero-crossings away from the actual boundary.
+\end{enumerate}
+
+\clearpage
+\setcounter{section}{0}
+\phantomsection
+\addcontentsline{toc}{section}{\textbf{Part 2: User-Guided Region Segmentation and GrabCut}}
+\title{\textbf{\Large Part 2: User-Guided Region Segmentation and GrabCut}}
+\author{}
+\date{}
+
+\maketitle
+
+GrabCut extends graph-cut segmentation into an iterative, user-guided method for extracting foreground objects. It initializes foreground and background appearance models from a bounding rectangle, then alternates between graph-cut labeling and model re-estimation. We study four approaches, progressing from pixel-wise classification to iterative segmentation:
+
+\begin{enumerate}
+    \item \textbf{Maximum Likelihood Classification:} Fit 3D Gaussian color models to marked seeds and classify pixels by their relative likelihoods.
+    \item \textbf{K-means Clustering:} Cluster pixels into two color classes using seed means for initialization, while keeping seed labels fixed and tracking WCSS.
+    \item \textbf{Graph Cuts:} Minimize an energy defined by regional likelihoods and pairwise boundary penalties on a 4-connected graph, using SciPy's maximum-flow algorithm. We also study the effects of $\lambda$ and $\sigma$.
+    \item \textbf{GrabCut-like Segmentation:} Alternate between Gaussian model estimation and graph-cut labeling, initialized using a single bounding rectangle.
+\end{enumerate}
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{image2/input.jpg}
+        \caption{Original input image (BSDS300 \#113044)}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{image2/seed_selection.png}
+        \caption{Foreground (green) and background (red) seeds}
+    \end{subfigure}
+    \caption{Input image of two grazing horses and the seed regions used to fit the color models.}
+    \label{fig:input_and_seeds}
+\end{figure}
+
+\section{Image Selection and Seed Specification}
+
+We selected BSDS300 image \#113044, which depicts two brown horses grazing in a green pasture. The contrast between the horses' brown coats and the green grass makes the image suitable for color-based segmentation.
+
+The image was resized to $512 \times 341$ pixels for pixel-wise clustering and to $180 \times 120$ pixels for graph-cut stages to reduce the cost of sparse max-flow operations. We marked two foreground subrectangles on the horses and four background subrectangles across different grass patches.
+
+\section{Part (a): Maximum Likelihood Classification}
+
+\subsection{Multivariate Gaussian Appearance Model}
+
+Each RGB pixel $\mathbf{x}=(R,G,B)^T\in\mathbb{R}^3$ is modeled using a class-conditional Gaussian distribution $\mathcal{N}(\boldsymbol{\mu}_k,\boldsymbol{\Sigma}_k)$, where $k\in\{\text{FG},\text{BG}\}$:
+
+\[
+P(\mathbf{x}\mid k)=
+\frac{1}{(2\pi)^{3/2}|\boldsymbol{\Sigma}_k|^{1/2}}
+\exp\left(
+-\frac{1}{2}(\mathbf{x}-\boldsymbol{\mu}_k)^T
+\boldsymbol{\Sigma}_k^{-1}(\mathbf{x}-\boldsymbol{\mu}_k)
+\right).
+\]
+
+The mean and covariance are estimated from the marked seed pixels $\mathcal{S}_k$:
+
+\[
+\boldsymbol{\mu}_k=\frac{1}{|\mathcal{S}_k|}
+\sum_{\mathbf{x}\in\mathcal{S}_k}\mathbf{x},
+\qquad
+\boldsymbol{\Sigma}_k=\frac{1}{|\mathcal{S}_k|-1}
+\sum_{\mathbf{x}\in\mathcal{S}_k}
+(\mathbf{x}-\boldsymbol{\mu}_k)(\mathbf{x}-\boldsymbol{\mu}_k)^T.
+\]
+
+We add ridge regularization, $\epsilon\mathbf{I}$ with $\epsilon=25.0$, to the covariance diagonal to ensure numerical stability and positive definiteness. The resulting log-likelihood is
+
+\[
+\ln P(\mathbf{x}\mid k)=
+-\frac{1}{2}\left[
+(\mathbf{x}-\boldsymbol{\mu}_k)^T\boldsymbol{\Sigma}_k^{-1}
+(\mathbf{x}-\boldsymbol{\mu}_k)
++\ln|\boldsymbol{\Sigma}_k|+3\ln(2\pi)
+\right].
+\]
+
+\subsection{Likelihood Visualization and Classification}
+
+Figure below shows the normalized likelihood maps. The foreground model assigns high likelihood to the horses and low likelihood to the grass, while the background model assigns high likelihood across the pasture.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\linewidth]{image2/likelihood.png}
+    \caption{Pixel-wise foreground likelihood $P(\mathbf{x}\mid\text{FG})$ (left) and background likelihood $P(\mathbf{x}\mid\text{BG})$ (right).}
+    \label{fig:likelihood}
+\end{figure}
+
+With a uniform prior, each pixel is assigned to the class with the higher log-likelihood:
+\[
+\ln P(\mathbf{x}\mid\text{FG}) >
+\ln P(\mathbf{x}\mid\text{BG})
+\quad\Rightarrow\quad
+\text{foreground}.
+\]
+Marked seeds retain their assigned labels.
+
+Figure below shows the resulting segmentation. Each pixel is replaced by its class mean color, and the class boundary is highlighted in red. The method captures the horses' overall shapes but produces isolated false positives in shadowed grass because it does not enforce spatial consistency.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.42\linewidth]{image2/likelihood_segmentation.png}
+    \caption{Part (a): Maximum-likelihood segmentation, with pixels replaced by their class mean colors and the boundary highlighted in red.}
+    \label{fig:ml_seg}
+\end{figure}
+
+\section{Part (b): K-means Clustering}
+
+\subsection{Formulation and Seed Initialization}
+
+K-means partitions the pixels into $K=2$ clusters by minimizing the within-cluster sum of squares (WCSS):
+
+\[
+\mathrm{WCSS}=
+\sum_{k=0}^{1}\sum_{\mathbf{x}_i\in\mathcal{C}_k}
+\|\mathbf{x}_i-\boldsymbol{\mu}_k\|_2^2.
+\]
+
+We initialize the cluster centers with the mean colors of the foreground and background seeds:
+
+\[
+\boldsymbol{\mu}_0^{(0)}
+=\frac{1}{|\mathcal{S}_{\mathrm{FG}}|}
+\sum_{\mathbf{x}\in\mathcal{S}_{\mathrm{FG}}}\mathbf{x},
+\qquad
+\boldsymbol{\mu}_1^{(0)}
+=\frac{1}{|\mathcal{S}_{\mathrm{BG}}|}
+\sum_{\mathbf{x}\in\mathcal{S}_{\mathrm{BG}}}\mathbf{x}.
+\]
+
+
+
+\subsection{Convergence and WCSS Analysis}
+
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.90\linewidth]{image2/intermediate_segmentation.png}
+    \caption{Part (b): K-means segmentation masks at iterations 1, 2, 3, 5, 10, and 15.}
+    \label{fig:kmeans_snapshots}
+\end{figure}
+Each iteration assigns pixels to the nearest cluster center and recomputes the centers. Figure above shows the assignments at iterations 1, 2, 3, 5, 10, and 15. The boundaries stabilize within the first five iterations.
+As shown in Figure below, WCSS decreases monotonically from $4.68\times10^8$ at iteration 1 to a plateau of $3.57\times10^8$ by iteration 10, indicating convergence.
+
+The final segmentation separates the two color classes more sharply than maximum likelihood classification. However, it still contains isolated noisy pixels because it does not model spatial relationships.
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{image2/K_means_graph.png}
+        \caption{WCSS versus iteration}
+        \label{fig:kmeans_graph}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{image2/converged_K_mean_segmentation.png}
+        \caption{Converged K-means segmentation}
+        \label{fig:kmeans_converged}
+    \end{subfigure}
+    \caption{K-means convergence: (a) WCSS curve and (b) final segmentation with boundaries highlighted in red.}
+\end{figure}
+
+\section{Part (c): Graph Cut Segmentation via Max-Flow}
+
+\subsection{Energy Minimization Framework}
+
+Maximum likelihood and K-means classify pixels independently. To enforce spatial consistency, we formulate segmentation as binary Markov random field (MRF) energy minimization on a 4-connected graph:
+
+\[
+E(\mathbf{L})=
+\sum_{p\in V}D_p(L_p)+
+\sum_{(p,q)\in E}V_{p,q}(L_p,L_q),
+\]
+where $L_p\in\{0,1\}$ denotes the background or foreground label.
+
+\paragraph{Regional penalties (t-links).}
+The data costs are the negative log-likelihoods of the Gaussian models fitted in Part (a):
+
+\[
+D_p(\mathrm{FG})=-\ln P(\mathbf{x}_p\mid\mathrm{FG}),
+\qquad
+D_p(\mathrm{BG})=-\ln P(\mathbf{x}_p\mid\mathrm{BG}).
+\]
+
+For numerical stability, we subtract
+$\min(D_p(\mathrm{FG}),D_p(\mathrm{BG}))$ from both costs at each pixel. Seed labels are enforced using hard constraints: set $D_p(\mathrm{FG})=\infty$ for known background pixels and $D_p(\mathrm{BG})=\infty$ for known foreground pixels. The source-to-pixel capacity is $D_p(\mathrm{BG})$, and the pixel-to-sink capacity is $D_p(\mathrm{FG})$.
+
+\paragraph{Boundary penalties (n-links).}
+For each pair of 4-connected neighbors, the edge capacity penalizes cuts between similar-colored pixels:
+
+\[
+V_{p,q}=
+\lambda\exp\left(
+-\frac{\|\mathbf{x}_p-\mathbf{x}_q\|_2^2}{2\sigma^2}
+\right).
+\]
+
+The penalty approaches $\lambda$ when neighboring colors are similar, discouraging a boundary between them. It decreases across strong color edges, allowing the cut to follow likely object boundaries.
+
+\subsection{Min-Cut Computation and Result}
+
+We compute the minimum cut using SciPy's sparse maximum-flow routine. Pixels reachable from the source in the residual graph are assigned to the foreground.
+
+Figure below shows the result for the selected parameters, $\lambda=3.5$ and $\sigma=25.0$. The pairwise smoothness term removes the isolated noise seen in Parts (a) and (b), producing more coherent horse silhouettes.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.62\linewidth]{image2/graph_cut.png}
+    \caption{Part (c): Graph-cut segmentation with $\lambda=3.5$ and $\sigma=25.0$.}
+    \label{fig:graph_cut_default}
+\end{figure}
+
+\subsection{Parameter Sensitivity: $\lambda$ and $\sigma$}
+
+We varied the smoothness weight $\lambda$ and contrast parameter $\sigma$ to examine their effects on segmentation.
+
+\subsubsection{Effect of Smoothness Weight $\lambda$}
+
+Figure below compares $\lambda=0.35$ and $\lambda=35.0$, with $\sigma=25.0$ fixed:
+
+\begin{itemize}
+    \item \textbf{Small $\lambda=0.35$:} The smoothness penalty is weak, so the data term dominates and isolated noisy regions reappear in the background.
+    \item \textbf{Large $\lambda=35.0$:} The strong penalty favors shorter boundaries, causing over-smoothing, boundary shrinkage, and erosion of thin structures such as the horses' legs.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.88\linewidth]{image2/graph_cut_lambda.png}
+    \caption{Effect of $\lambda$: a small value ($0.35$, left) produces noisy fragments, while a large value ($35.0$, right) over-smooths and shrinks the boundary.}
+    \label{fig:gc_lambda}
+\end{figure}
+
+\subsubsection{Effect of Color Contrast Sensitivity $\sigma$}
+
+Figure below compares $\sigma=8.33$ and $\sigma=75.0$, with $\lambda=3.5$ fixed:
+
+\begin{itemize}
+    \item \textbf{Small $\sigma=8.33$:} The exponential penalty decays rapidly. Even small color differences between neighboring grass pixels reduce the penalty substantially, allowing cuts within otherwise uniform regions.
+    \item \textbf{Large $\sigma=75.0$:} The penalty remains high even across genuine color edges. Consequently, the cut is less sensitive to object contours and produces over-smoothed boundaries.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.88\linewidth]{image2/graph_cut_sigma.png}
+    \caption{Effect of $\sigma$: a small value ($8.33$, left) causes fragmentation, while a large value ($75.0$, right) over-smooths boundaries across color transitions.}
+    \label{fig:gc_sigma}
+\end{figure}
+
+\section{Part (d): GrabCut-like Iterative Approach}
+
+\subsection{Rectangle-Based Initialization}
+
+Unlike Parts (a)--(c), which require manually marked foreground and background regions, GrabCut starts with a single bounding rectangle around the objects.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.55\linewidth]{image2/grab_cut_rect.png}
+    \caption{Part (d): User-defined bounding rectangle (red) enclosing both horses.}
+    \label{fig:grabcut_rect}
+\end{figure}
+
+Initialization assigns pixels outside the rectangle to definite background ($T_B$), enforcing this label with $D_p(\mathrm{FG})=\infty$. Pixels inside the rectangle are initialized as probable foreground ($T_F$). The eroded rectangle interior supplies the initial foreground color samples, while pixels outside the rectangle supply the background samples.
+
+\subsection{Alternating Optimization}
+
+The algorithm performs six iterations, alternating between:
+
+\begin{enumerate}
+    \item \textbf{Graph cut (E-step):} Using the current Gaussian parameters, solve the min-cut on the 4-connected grid to label pixels inside the rectangle as foreground or background.
+    \item \textbf{Model estimation (M-step):} Re-estimate the foreground and background means, $\boldsymbol{\mu}_k$, and covariances, $\boldsymbol{\Sigma}_k$, from the updated labels.
+\end{enumerate}
+
+Figure shows the masks over iterations 1--6. Initially, most of the rectangle interior is labeled foreground. In iterations 2 \& 3, the background model learns the grass within the rectangle, enabling the graph cut to remove it and isolate the horses.The segmentation stabilizes by iteration 5.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\linewidth]{image2/graph_cut_intermediate.png}
+    \caption{Part (d): GrabCut-like segmentation masks over iterations 1--6.}
+    \label{fig:grabcut_intermediate}
+\end{figure}
+
+\subsection{Final Segmentation Results}
+
+Figure shows the converged segmentation and its binary mask. Starting from only a bounding rectangle, the method extracts both horses without requiring foreground seeds inside the objects.
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[b]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{image2/grab_cut_segmentation.png}
+        \caption{Final segmentation with class means and boundary}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{image2/binary_seg.png}
+        \caption{Final binary segmentation mask}
+    \end{subfigure}
+    \caption{Part (d): GrabCut-like segmentation results after convergence.}
+    \label{fig:grabcut_final}
+\end{figure}
+
+\section{Comparative Evaluation and Discussion}
+
+\subsection{Comparison Across Techniques}
+
+Table below compares the four segmentation methods in terms of spatial coherence, user input, artifacts, and runtime.
+
+\begin{table}[H]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.2}
+
+\begin{tabularx}{\linewidth}{@{}l
+>{\centering\arraybackslash}X
+>{\centering\arraybackslash}X
+>{\centering\arraybackslash}X
+>{\centering\arraybackslash}X@{}}
+\toprule
+\textbf{Method} & \textbf{Spatial Coherence} & \textbf{User Input} &
+\textbf{Artifacts / Noise} & \textbf{Runtime} \\
+\midrule
+Maximum Likelihood & None (pixel-wise) & Multiple FG/BG boxes &
+High (isolated specks) & $<0.05$ s \\
+
+K-means Clustering & None (color-only) & Multiple FG/BG seeds &
+Moderate (color bleed) & $= 0.15$ s \\
+
+Graph Cut (Static) & High (pairwise MRF) & Multiple FG/BG boxes &
+Low (smooth boundaries) & $= 0.45$ s \\
+
+GrabCut (Iterative) & High (iterative MRF) & Single bounding box &
+Minimal (clean separation) & $= 2.8$ s \\
+\bottomrule
+\end{tabularx}
+
+\caption{Comparison of the region segmentation methods implemented in Part 2.}
+\label{tab:comparison}
+\end{table}
+
+\subsection{Observations and Trade-offs}
+
+\begin{itemize}
+    \item \textbf{Pixel-wise versus graph-based methods:} Maximum likelihood and K-means classify pixels independently, producing speckle where foreground and background colors overlap. Graph cuts reduce this noise through pairwise boundary penalties.
+    \item \textbf{User input:} Static graph cuts require foreground and background seeds. GrabCut reduces this requirement to one bounding rectangle by treating its exterior as background and learning the initial foreground model from its interior.
+    \item \textbf{Appearance-model limitations:} A single 3D Gaussian per class is suitable when class colors are approximately unimodal, as in this image. Full GrabCut instead uses five-component Gaussian mixture models (GMMs) per class to represent objects with multiple colors and more complex backgrounds.
+\end{itemize}
+
+\section{Conclusions}
+
+We implemented and compared four user-guided segmentation approaches, progressing from pixel-wise classification to iterative graph-cut segmentation:
+
+\begin{itemize}
+    \item Maximum likelihood and K-means provide fast, color-based initial segmentations but produce spatial noise because they do not model neighborhood relationships.
+    \item Graph cuts combine Gaussian data costs with pairwise color-contrast penalties to produce spatially coherent boundaries.
+    \item The parameter study identifies $\lambda=3.5$ and $\sigma=25.0$ as the best balance between boundary regularization and sensitivity to color edges for this image.
+    \item The GrabCut-like method stabilizes within 5--6 iterations and extracts both horses using only a bounding rectangle, by alternating graph-cut labeling with appearance-model re-estimation.
+\end{itemize}
+
+\clearpage
+\setcounter{section}{0}
+\phantomsection
+\addcontentsline{toc}{section}{\textbf{Part 3: Scale-Space Keypoint Detection and SIFT-like Feature Extraction}}
+\title{\textbf{\Large Part 3: Scale-Space Keypoint Detection and SIFT-like Feature Extraction}}
+\author{}
+\date{}
+
+\maketitle
+
+This part implements scale-space keypoint detection in the manner of SIFT, without extracting a feature descriptor. The four required tasks are:
+
+\begin{enumerate}
+    \item \textbf{(a) Scale-space LoG extrema:} Build a scale-normalized Laplacian-of-Gaussian pyramid, find local maxima in both position and scale, draw them as circles, then add subpixel localization.
+    \item \textbf{(b) Harris--Stephens corners:} Compute the structure tensor and visualize determinant, trace, cornerness, and the detected corners on the original image.
+    \item \textbf{(c) SIFT filtering:} From the extrema in (a), keep high-contrast points (several thresholds), keep high-cornerness points (several thresholds), then combine both criteria.
+    \item \textbf{(d) Repeatability:} Transform the image by rotation, scaling, intensity change, and noise; detect SIFT keypoints on the copy; overlay the geometrically warped original keypoints in a second colour and measure how well they match.
+\end{enumerate}
+
+\section{Image Selection}
+
+We use BSDS300 training image \#101087, a koala in a tree. The scene has both blob-like structures (eyes, nose, ear interiors, leaves) and sharp corners (claws, leaf junctions, the nose--fur boundary), so it is a useful test for LoG extrema and Harris corners. Following the assignment, the long axis is at most 1024 pixels; the source image is already smaller, so no downsampling was required.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.32\linewidth]{part3/input.jpg}
+    \caption{Part 3 input (BSDS300 \#101087).}
+    \label{fig:p3_input}
+\end{figure}
+
+\section{Part (a): Scale-Space Representation and LoG Extrema}
+
+\subsection{Laplacian of Gaussian}
+
+The image $I(x,y)$ is filtered at a geometric sequence of scales $\sigma_i = \sigma_0 k^i$ with $\sigma_0=1.6$, $k=1.2$, and $i=0,\dots,9$. The scale-normalized LoG kernel is
+\[
+\sigma^2\nabla^2 G_\sigma(x,y)
+=
+\frac{x^2+y^2-2\sigma^2}{2\pi\sigma^4}
+\exp\left(-\frac{x^2+y^2}{2\sigma^2}\right).
+\]
+We convolve with this kernel and take the absolute response $\mathcal{R}(x,y;\sigma)=\lvert \sigma^2\nabla^2 G_\sigma * I\rvert$. Figure~\ref{fig:p3_scale_space} shows $\mathcal{R}$ at five of the ten scales. Fine fur and leaf edges dominate small $\sigma$; coarser blobs (the face, ear disks, large leaves) appear at larger $\sigma$.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{part3/3a_scale_space.png}
+    \caption{Part (a): scale-normalized absolute LoG responses at five scales.}
+    \label{fig:p3_scale_space}
+\end{figure}
+
+\subsection{3D Local Maxima}
+
+A pixel $(x,y,s)$ is a scale-space extremum if it is strictly larger than its $3\times3\times3$ neighborhood and $\mathcal{R}>\tau_{\mathrm{LoG}}=0.12\,\mathcal{R}_{\max}$. Extrema on the first/last scale and an 8-pixel image border are discarded because their neighborhoods are incomplete. Circle radius is $r=\sqrt{2}\,\sigma$, the characteristic LoG blob radius.
+
+This yields 616 discrete extrema (Figure~\ref{fig:p3_log_extrema}). Many sit on repetitive fur texture, which is expected for an unfiltered LoG detector and is the reason SIFT later applies contrast and cornerness tests.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.25\linewidth]{part3/3a_log_extrema.png}
+    \caption{Part (a): discrete 3D maxima of $\lvert\mathrm{LoG}\rvert$, drawn as scale-proportional circles.}
+    \label{fig:p3_log_extrema}
+\end{figure}
+
+\subsection{Subpixel Localization}
+Around each discrete sample $\mathbf{x}_0=(x,y,\sigma)^T$ we fit a local quadratic of the scale-space function $\mathcal{D}$:
+\[
+\hat{\mathbf{x}}
+=
+-\mathbf{H}^{-1}\nabla\mathcal{D},
+\qquad
+\mathcal{D}(\hat{\mathbf{x}})
+=
+\mathcal{D}(\mathbf{x}_0)+\tfrac12\nabla\mathcal{D}^T\hat{\mathbf{x}}.
+\]
+Candidates with any coordinate of $\hat{\mathbf{x}}$ larger than $0.5$ samples, or a singular Hessian, are rejected as poorly localized (227 of 616). The remaining 389 points have a mean spatial shift of $0.32$ pixels (maximum $0.65$).
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{part3/3a_subpixel.png}
+    \caption{Part (a): discrete maxima, subpixel-refined maxima, and a zoomed overlay of integer vs.\ refined centers.}
+    \label{fig:p3_subpixel}
+\end{figure}
+
+
+The main improvement is therefore not a large visible jump of circle centers, but the removal of unstable peaks whose interpolated maximum does not lie in the same pixel. Figure~\ref{fig:p3_subpixel} compares discrete maxima, the refined set, and a face crop with integer centers (red) linked to refined centers (cyan).
+
+\section{Part (b): Harris--Stephens Corner Detection}
+
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.52\linewidth]{part3/3b_harris_corners.png}
+    \caption{Part (b): determinant, trace, cornerness $R$, and 153 Harris corners on the original image.}
+    \label{fig:p3_harris}
+\end{figure}
+
+
+The structure tensor over a Gaussian window $g(\sigma_w)$ with $\sigma_w=1.5$ is
+\[
+\mathbf{M}
+=
+g(\sigma_w)*
+\begin{bmatrix} I_x^2 & I_x I_y \\ I_x I_y & I_y^2 \end{bmatrix}
+=
+\begin{bmatrix} S_{xx} & S_{xy} \\ S_{xy} & S_{yy} \end{bmatrix}.
+\]
+Harris cornerness uses the matrix invariants
+\[
+\det(\mathbf{M})=S_{xx}S_{yy}-S_{xy}^2,
+\qquad
+\mathrm{tr}(\mathbf{M})=S_{xx}+S_{yy},
+\qquad
+R=\det(\mathbf{M})-k\,(\mathrm{tr}(\mathbf{M}))^2
+\]
+with $k=0.04$. Corners are $5\times5$ peaks of $R$ above $0.02\,R_{\max}$.
+
+Figure~\ref{fig:p3_harris} matches the expected behaviour:
+\begin{itemize}
+    \item $\det(\mathbf{M})$ is large only where both principal curvatures are large (true corners: eyes, nose, claws, some leaf junctions).
+    \item $\mathrm{tr}(\mathbf{M})$ highlights all strong gradients, including the tree trunk and leaf edges.
+    \item $R$ is positive at corners, suppressed along straight edges, and near zero in flat regions.
+\end{itemize}
+Unlike LoG blobs, Harris is a single-scale detector, so it does not assign a characteristic radius to each point.
+
+\section{Part (c): SIFT Keypoint Criteria}
+
+Starting from the 389 subpixel extrema of (a), we apply the two SIFT tests separately and then together. Contrast uses the interpolated response $\mathcal{D}(\hat{\mathbf{x}})$. Cornerness uses the spatial Hessian of $\mathcal{D}$,
+\[
+\mathbf{H}
+=
+\begin{bmatrix} \mathcal{D}_{xx} & \mathcal{D}_{xy} \\ \mathcal{D}_{xy} & \mathcal{D}_{yy} \end{bmatrix},
+\qquad
+\frac{(\mathrm{tr}\,\mathbf{H})^2}{\det\mathbf{H}}
+=
+\frac{(r+1)^2}{r},
+\]
+and keeps a point only if this ratio is below $(r_{\mathrm{thr}}+1)^2/r_{\mathrm{thr}}$ (and $\det\mathbf{H}>0$).
+
+\subsection{Contrast Thresholds}
+
+Figure~\ref{fig:p3_contrast} varies $\tau_c\in\{0.12,0.22,0.35\}\,\mathcal{R}_{\max}$. Raising $\tau_c$ removes fur micro-blobs and keeps high-response structure: eyes, nose, ear disks, the sunlit claw, and larger leaves. Counts fall from 389 to 189 to 53.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{part3/3c_contrast_thresholds.png}
+    \caption{Part (c): high-contrast filter only, at three thresholds.}
+    \label{fig:p3_contrast}
+\end{figure}
+
+\subsection{Cornerness Thresholds}
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\linewidth]{part3/3c_cornerness_thresholds.png}
+    \caption{Part (c): high-cornerness (edge-rejection) filter only, at three $r$ thresholds.}
+    \label{fig:p3_cornerness}
+\end{figure}
+Figure~\ref{fig:p3_cornerness} varies the principal-curvature ratio $r\in\{4,8,16\}$. A smaller $r$ is stricter and prefers more circular blobs (255 points at $r=4$ vs.\ 377 at $r=16$). The effect is milder than contrast on this image, because many remaining LoG peaks are already reasonably isotropic.
+
+\subsection{Combined Criteria}
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.42\linewidth]{part3/3c_sift_keypoints.png}
+    \caption{Part (c): final SIFT keypoints using both contrast and cornerness tests.}
+    \label{fig:p3_sift}
+\end{figure}
+
+The setting $\tau_c=0.22\,\mathcal{R}_{\max}$ and $r=8$ gives the best visual compromise: 159 keypoints (Figure~\ref{fig:p3_sift}). Fur clutter is reduced while the face, ears, claws, and foliage blobs remain.
+
+\section{Part (d): Transformation and Repeatability}
+
+A modified copy of the image is formed by:
+\begin{enumerate}
+    \item rotation by $\theta=20^\circ$ about the image centre,
+    \item uniform scaling by $0.85$,
+    \item intensity map $I'=0.9I+18$,
+    \item additive Gaussian noise $\eta\sim\mathcal{N}(0,8^2)$, clipped to $[0,255]$.
+\end{enumerate}
+Figure~\ref{fig:p3_transform} shows the original and the transformed copy.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.52\linewidth]{part3/3d_transform_preview.png}
+    \caption{Part (d): original image and the rotated, scaled, intensity-shifted, noisy copy.}
+    \label{fig:p3_transform}
+\end{figure}
+
+SIFT keypoints are detected on the transformed image with the same criteria as (c) (lime circles). The 159 original keypoints are mapped through the same affine transform; 156 remain inside the frame and are drawn as magenta dashed circles. A warped original point matches a newly detected point if the spatial distance is at most $\max(3, 0.35\sigma')$ pixels and the scale ratio is below $1.5$.
+
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.32\linewidth]{part3/3d_transformed_keypoints.png}
+    \caption{Part (d): lime = SIFT on the transformed image; magenta dashed = original keypoints warped into this frame.}
+    \label{fig:p3_repeat}
+\end{figure}
+
+\textbf{Match rate:} $81/156=51.9\%$. Strong, high-contrast blobs (eyes, nose, ear interiors, sunlit claw, some leaves) reappear near the warped locations. Repeatability is limited by (i) the $15\%$ scale change moving some peaks to a neighbouring discrete scale, (ii) intensity gain/bias plus noise altering LoG contrast enough to fail $\tau_c$, and (iii) fur texture extrema that are not stable under any of these perturbations. LoG itself is rotationally isotropic, so rotation is not the main failure mode.
+
+\section{Discussion}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabularx}{\linewidth}{@{}l
+>{\centering\arraybackslash}X
+>{\centering\arraybackslash}X
+>{\centering\arraybackslash}X
+>{\centering\arraybackslash}X@{}}
+\toprule
+\textbf{Method} & \textbf{Primitive} & \textbf{Scale} & \textbf{Edge suppression} & \textbf{Count} \\
+\midrule
+LoG 3D extrema & Blobs & Yes & Low & 616 \\
+Subpixel LoG & Blobs & Yes & Low & 389 \\
+Harris--Stephens & Corners & No & High & 153 \\
+SIFT (both tests) & Blobs & Yes & High & 159 \\
+\bottomrule
+\end{tabularx}
+\caption{Summary of detectors in Part 3.}
+\label{tab:p3_summary}
+\end{table}
+
+\begin{itemize}
+    \item Harris finds localized corners (eyes, claws) but has no characteristic scale. LoG finds multi-scale blobs, including many unstable fur responses until SIFT filtering.
+    \item Contrast thresholding is the stronger of the two SIFT tests on this image; cornerness mainly removes elongated leaf-edge peaks.
+    \item Subpixel interpolation mainly rejects poorly conditioned peaks rather than moving accepted centers by a large amount.
+    \item About half of the filtered keypoints repeat after a combined rotation, scale, photometric, and noise transform; the most stable ones are the high-contrast anatomical blobs.
+\end{itemize}
+
+\end{document}
